@@ -47,7 +47,7 @@ const SCHEMA_V5 = [...SCHEMA_V4, ...SCHEMA_V5_ADDITIONS];
 // and the excerpt of the last agent message. Sanitized and bounded (run-progress.ts). Additive: a new table, rows untouched.
 const PROGRESS_KIND_SQL = "('agent_message','reasoning','command','file_change','tool','plan','other')";
 const SCHEMA_V6_ADDITIONS = [
-  `CREATE TABLE run_progress (run_id TEXT PRIMARY KEY REFERENCES runs(run_id), objective_excerpt TEXT CHECK(objective_excerpt IS NULL OR length(objective_excerpt) <= 400), objective_truncated INTEGER NOT NULL DEFAULT 0 CHECK(objective_truncated IN (0,1)), current_item_id TEXT CHECK(current_item_id IS NULL OR length(current_item_id) <= 256), current_kind TEXT CHECK(current_kind IS NULL OR current_kind IN ${PROGRESS_KIND_SQL}), current_tool TEXT CHECK(current_tool IS NULL OR length(current_tool) <= 64), current_hint TEXT CHECK(current_hint IS NULL OR length(current_hint) <= 400), current_since TEXT, last_kind TEXT CHECK(last_kind IS NULL OR last_kind IN ${PROGRESS_KIND_SQL}), last_tool TEXT CHECK(last_tool IS NULL OR length(last_tool) <= 64), last_hint TEXT CHECK(last_hint IS NULL OR length(last_hint) <= 400), last_status TEXT CHECK(last_status IS NULL OR last_status IN ('completed','failed','declined')), last_at TEXT, items_completed INTEGER NOT NULL DEFAULT 0 CHECK(items_completed >= 0), commands INTEGER NOT NULL DEFAULT 0 CHECK(commands >= 0), commands_failed INTEGER NOT NULL DEFAULT 0 CHECK(commands_failed >= 0), file_changes INTEGER NOT NULL DEFAULT 0 CHECK(file_changes >= 0), files_json TEXT NOT NULL DEFAULT '[]' CHECK(length(files_json) <= 32768), result_excerpt TEXT CHECK(result_excerpt IS NULL OR length(result_excerpt) <= 400), result_truncated INTEGER NOT NULL DEFAULT 0 CHECK(result_truncated IN (0,1)), updated_at TEXT NOT NULL)`,
+  `CREATE TABLE run_progress (run_id TEXT PRIMARY KEY REFERENCES runs(run_id), objective_excerpt TEXT CHECK(objective_excerpt IS NULL OR length(objective_excerpt) <= 400), objective_truncated INTEGER NOT NULL DEFAULT 0 CHECK(objective_truncated IN (0,1)), current_item_id TEXT CHECK(current_item_id IS NULL OR length(current_item_id) <= 256), current_kind TEXT CHECK(current_kind IS NULL OR current_kind IN ${PROGRESS_KIND_SQL}), current_tool TEXT CHECK(current_tool IS NULL OR length(current_tool) <= 64), current_hint TEXT CHECK(current_hint IS NULL OR length(current_hint) <= 400), current_since TEXT, last_kind TEXT CHECK(last_kind IS NULL OR last_kind IN ${PROGRESS_KIND_SQL}), last_tool TEXT CHECK(last_tool IS NULL OR length(last_tool) <= 64), last_hint TEXT CHECK(last_hint IS NULL OR length(last_hint) <= 400), last_status TEXT CHECK(last_status IS NULL OR last_status IN ('completed','failed','declined')), last_at TEXT, items_completed INTEGER NOT NULL DEFAULT 0 CHECK(items_completed >= 0), commands INTEGER NOT NULL DEFAULT 0 CHECK(commands >= 0), commands_failed INTEGER NOT NULL DEFAULT 0 CHECK(commands_failed >= 0), file_changes INTEGER NOT NULL DEFAULT 0 CHECK(file_changes >= 0), files_json TEXT NOT NULL DEFAULT '[]' CHECK(length(files_json) <= 32768), result_excerpt TEXT CHECK(result_excerpt IS NULL OR length(result_excerpt) <= 400), result_truncated INTEGER NOT NULL DEFAULT 0 CHECK(result_truncated IN (0,1)), observed_partial INTEGER NOT NULL DEFAULT 0 CHECK(observed_partial IN (0,1)), updated_at TEXT NOT NULL)`,
 ];
 const SCHEMA = [...SCHEMA_V5, ...SCHEMA_V6_ADDITIONS];
 const MIGRATE_V2_TO_V3 = [
@@ -216,7 +216,7 @@ interface ProgressRow {
   run_id: string; objective_excerpt: string | null; objective_truncated: number; current_item_id: string | null; current_kind: string | null;
   current_tool: string | null; current_hint: string | null; current_since: string | null; last_kind: string | null; last_tool: string | null;
   last_hint: string | null; last_status: string | null; last_at: string | null; items_completed: number; commands: number; commands_failed: number;
-  file_changes: number; files_json: string; result_excerpt: string | null; result_truncated: number; updated_at: string;
+  file_changes: number; files_json: string; result_excerpt: string | null; result_truncated: number; observed_partial: number; updated_at: string;
 }
 function mapProgress(row: ProgressRow): RunProgress | null {
   try {
@@ -237,7 +237,7 @@ function mapProgress(row: ProgressRow): RunProgress | null {
           status: row.last_status as NonNullable<RunProgress["last"]>["status"], at: row.last_at },
       itemsCompleted: row.items_completed, commands: row.commands, commandsFailed: row.commands_failed, fileChanges: row.file_changes,
       files: files as string[], result: row.result_excerpt === null ? null : { text: row.result_excerpt, truncated: row.result_truncated === 1 },
-      updatedAt: row.updated_at,
+      partial: row.observed_partial === 1, updatedAt: row.updated_at,
     };
   } catch { return null; }
 }
@@ -495,8 +495,19 @@ export class RuntimeStore {
         : type === "run.dispatching" ? { status: next }
         : { from: current.status, to: next, ...(options.reasonCode ? { reasonCode: options.reasonCode } : {}) };
       this.#insertJournal({ eventId: `${runId}:${version}`, runId, type, occurredAt, payload });
+      if (next === "unknown") this.#markProgressPartial(runId, occurredAt);
       return this.#requireRun(runId);
     })();
+  }
+
+  /**
+   * MC-1: a run that becomes `unknown` lost its observer. What the Cockpit recorded until then is only PART of the run (the
+   * agent may have kept working), and the activity seen as "in progress" is no longer known to be: the record is marked
+   * partial for good (never cleared, even if a reconcile later finds the run running or completed) and "current" is dropped.
+   */
+  #markProgressPartial(runId: string, at: string): void {
+    this.db.prepare(`UPDATE run_progress SET observed_partial=1, current_item_id=NULL, current_kind=NULL, current_tool=NULL, current_hint=NULL,
+      current_since=NULL, updated_at=? WHERE run_id=?`).run(at, runId);
   }
 
   /**
@@ -583,18 +594,19 @@ export class RuntimeStore {
     requireId(progress.runId); requireTime(progress.updatedAt);
     const files = JSON.stringify(progress.files.slice(0, PROGRESS_LIMITS.files));
     this.db.prepare(`INSERT INTO run_progress(run_id, objective_excerpt, objective_truncated, current_item_id, current_kind, current_tool, current_hint, current_since,
-        last_kind, last_tool, last_hint, last_status, last_at, items_completed, commands, commands_failed, file_changes, files_json, result_excerpt, result_truncated, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        last_kind, last_tool, last_hint, last_status, last_at, items_completed, commands, commands_failed, file_changes, files_json, result_excerpt, result_truncated, observed_partial, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(run_id) DO UPDATE SET current_item_id=excluded.current_item_id, current_kind=excluded.current_kind, current_tool=excluded.current_tool,
         current_hint=excluded.current_hint, current_since=excluded.current_since, last_kind=excluded.last_kind, last_tool=excluded.last_tool,
         last_hint=excluded.last_hint, last_status=excluded.last_status, last_at=excluded.last_at, items_completed=excluded.items_completed,
         commands=excluded.commands, commands_failed=excluded.commands_failed, file_changes=excluded.file_changes, files_json=excluded.files_json,
-        result_excerpt=excluded.result_excerpt, result_truncated=excluded.result_truncated, updated_at=excluded.updated_at`)
+        result_excerpt=excluded.result_excerpt, result_truncated=excluded.result_truncated,
+        observed_partial=MAX(run_progress.observed_partial, excluded.observed_partial), updated_at=excluded.updated_at`)
       .run(progress.runId, progress.objective?.text ?? null, progress.objective?.truncated ? 1 : 0, progress.current?.itemId.slice(0, 256) ?? null,
         progress.current?.kind ?? null, progress.current?.tool ?? null, progress.current?.hint ?? null, progress.current?.since ?? null,
         progress.last?.kind ?? null, progress.last?.tool ?? null, progress.last?.hint ?? null, progress.last?.status ?? null, progress.last?.at ?? null,
         progress.itemsCompleted, progress.commands, progress.commandsFailed, progress.fileChanges, files, progress.result?.text ?? null,
-        progress.result?.truncated ? 1 : 0, progress.updatedAt);
+        progress.result?.truncated ? 1 : 0, progress.partial ? 1 : 0, progress.updatedAt);
   }
 
   /**
@@ -903,6 +915,7 @@ export class RuntimeStore {
         const version = row.lifecycle_version + 1;
         this.db.prepare("UPDATE runs SET status='unknown', lifecycle_version=?, ended_at=?, reason_code='process_restarted' WHERE run_id=?")
           .run(version, occurredAt, row.run_id);
+        this.#markProgressPartial(row.run_id, occurredAt);
         this.#insertJournal({
           eventId: `${row.run_id}:${version}`,
           runId: row.run_id,

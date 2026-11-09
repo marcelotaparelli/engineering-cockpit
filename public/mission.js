@@ -81,14 +81,16 @@
     const s = data.summary;
     const r = s.recent;
     $m('mission-summary').replaceChildren(
-      chip(plural(s.vms_running, 'VM ligada', 'VMs ligadas'), 's-idle', ' mc-fact'),
+      s.vms_running === null ? chip('VMs não observadas agora', 's-unknown', ' mc-fact') : chip(plural(s.vms_running, 'VM ligada', 'VMs ligadas'), 's-idle', ' mc-fact'),
       chip(plural(s.agents_active, 'agente ativo', 'agentes ativos'), s.agents_active ? 's-working' : 's-idle', ' mc-fact'),
       chip(plural(s.runs_active, 'execução em andamento', 'execuções em andamento'), s.runs_active ? 's-running' : 's-idle', ' mc-fact'),
       el('span', `Últimas 24 h: ${plural(r.completed, 'concluída', 'concluídas')} · ${plural(r.failed, 'falhou', 'falharam')} · ${plural(r.interrupted, 'interrompida', 'interrompidas')} · ${plural(r.unknown, 'não confirmada', 'não confirmadas')}`, 'muted small mc-recent'),
     );
     const status = $m('mission-status');
-    status.textContent = data.discovery_error ? `VMs não observadas agora (${data.discovery_error}): o estado das máquinas pode estar desatualizado.` : `VMs observadas ${ago(data.observed_at)} · painel gerado ${ago(data.generated_at)}`;
-    status.className = data.discovery_error ? 'notice bad' : 'muted small';
+    // A failed refresh keeps the last data on screen, but says so: nothing below is presented as current.
+    const stale = mc.error ? `Atualização falhou (${mc.error}): exibindo dados de ${ago(data.generated_at)}. ` : '';
+    status.textContent = stale + (data.discovery_error ? `VMs não observadas agora (${data.discovery_error}): o estado das máquinas pode estar desatualizado.` : `VMs observadas ${ago(data.observed_at)} · painel gerado ${ago(data.generated_at)}`);
+    status.className = data.discovery_error || mc.error ? 'notice bad' : 'muted small';
   }
   function rank(project) {
     if (project.attention > 0) return 0;
@@ -144,9 +146,9 @@
       box.append(fact('Objetivo', run.objective ? quote(run.objective) : 'não registrado (execução anterior a este registro ou fora da retenção)', run.objective ? 'mc-objective' : 'mc-objective mc-missing'));
       if (ACTIVE_RUN.has(run.status)) box.append(fact('Agora', run.current ? `${activity(run.current, true)} · desde ${ago(run.current.since)}` : 'nenhuma atividade em andamento relatada pelo agente', run.current ? 'mc-now' : 'mc-now mc-missing'));
       box.append(fact('Última atividade', run.last ? `${activity(run.last, false)}${run.last.status ? ` (${ITEM_STATUS[run.last.status]})` : ''} · ${ago(run.last.at)}` : 'nenhuma registrada', run.last ? 'mc-last' : 'mc-last mc-missing'));
-      box.append(fact('Feito', counts(run), 'mc-counts'));
+      box.append(fact('Feito', `${counts(run)}${run.progress_partial ? ' — só o que o Cockpit observou antes de perder a execução' : ''}`, 'mc-counts'));
       if (run.files.length) box.append(fact('Arquivos', `${run.files.join(', ')}${run.counts && run.counts.files_total > run.files.length ? ` (+${run.counts.files_total - run.files.length})` : ''}`, 'mc-files'));
-      if (run.result) box.append(fact('Resultado', `${quote(run.result)} — última mensagem do agente`, 'mc-result'));
+      if (run.result) box.append(fact('Resultado', `${quote(run.result)} — ${run.progress_partial ? 'última mensagem observada pelo Cockpit; pode não ser a final' : 'última mensagem do agente'}`, 'mc-result'));
       box.append(fact('Uso', tokens(run.metrics), 'mc-tokens'));
     }
     box.append(fact('Sua ação', agent.agent.next_step, 'mc-next'));
@@ -167,6 +169,7 @@
     const engaged = project.agents.filter(agent => agent.run || agent.sessions > 0);
     const others = project.agents.filter(agent => !(agent.run || agent.sessions > 0));
     for (const agent of engaged) card.append(agentBlock(agent));
+    if (!project.agents.length) card.append(el('div', mc.data && mc.data.discovery_error ? 'VMs deste projeto não observadas agora.' : 'Nenhuma VM deste projeto observada.', 'meta mc-others'));
     if (others.length) {
       card.append(el('div', `Sem sessão no Cockpit: ${others.map(agent => `${agent.vm_name} (${agent.vm.orphaned ? 'órfã' : agent.agent.state === 'unsupported' ? 'sem suporte' : VM_STATE[agent.vm.state] || agent.vm.state})`).join(', ')}`, 'meta mc-others'));
     }
@@ -202,7 +205,8 @@
     const live = ranked.filter(item => item.rank < 3).sort((a, b) => a.rank - b.rank || a.project.name.localeCompare(b.project.name));
     const quiet = ranked.filter(item => item.rank === 3);
     list.replaceChildren(...live.map(item => projectCard(item.project)));
-    if (!live.length) list.append(el('li', data.projects.length ? 'Nenhum projeto com execução em andamento, pendência ou resultado nas últimas 24 h.' : 'Nenhum projeto autorizado com VM ou sessão. Abra "Projetos" para autorizar um.', 'empty-list'));
+    if (!live.length) list.append(el('li', data.discovery_error ? `VMs não observadas agora (${data.discovery_error}); nenhuma execução registrada pelo Cockpit precisa de atenção.`
+      : data.projects.length ? 'Nenhum projeto com execução em andamento, pendência ou resultado nas últimas 24 h.' : 'Nenhum projeto autorizado. Abra "Projetos" para autorizar um.', 'empty-list'));
     $m('mission-idle').hidden = !quiet.length;
     $m('mission-idle-title').textContent = plural(quiet.length, 'projeto sem atividade recente', 'projetos sem atividade recente');
     $m('mission-idle-list').replaceChildren(...quiet.map(item => projectCard(item.project)));
@@ -211,4 +215,7 @@
 
   $m('mission-open').addEventListener('click', () => { show(); });
   window.CockpitMission = Object.freeze({ show, hide, reset, refresh, onLive, appShown, visible: () => mc.visible });
+  // Loaded after the app was already shown (or after it fell back to the picker as start screen): catch up.
+  if (!$m('app').hidden) appShown();
+  if (startPending && !state.vm) { startPending = false; show(); }
 })();

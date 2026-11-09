@@ -139,3 +139,37 @@ test("schema: an exact v5 database migrates to v6 additively in one open; rows p
   altered.close();
   expect(() => new RuntimeStore(path)).toThrow("foreign_runtime_database_denied");
 });
+
+test("review: Claude re-emits the same message id with accumulated text — the latest replaces the result, nothing is counted twice", () => {
+  const seen = new Set<string>();
+  let p = emptyProgress("run-c", at(0));
+  p = applyItem(p, item({ id: "t:msg:text", kind: "agent_message", text: "Parte 1.", status: "completed" }), "completed", at(1), seen)!;
+  p = applyItem(p, item({ id: "t:msg:text", kind: "agent_message", text: "Parte 1. Parte 2.", status: "completed" }), "completed", at(2), seen)!;
+  expect(p.result).toEqual({ text: "Parte 1. Parte 2.", truncated: false });
+  expect(p.last!.at).toBe(at(2));
+  expect(p.itemsCompleted).toBe(1);
+  expect(applyItem(p, item({ id: "t:msg:text", kind: "command", command: "x", status: "completed" }), "completed", at(3), seen)).toBeNull();
+});
+
+test("review: entering unknown (transition or restart recovery) marks the progress partial for good and drops 'current'", async () => {
+  const dir = join(work, "partial"); await mkdir(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, "runtime.sqlite");
+  const store = new RuntimeStore(path);
+  store.createSession({ sessionId: "ses-p", target: { provider: "codex", projectId: "alpha", vmName: "codex-alpha", vmInstanceId: null, discoveryVersion: at(0) }, providerSessionId: "thr-p", createdAt: at(0), lastObservedAt: at(0) });
+  const begin = (runId: string, n: number) => store.beginRun({ runId, sessionId: "ses-p", idempotencyKey: `key-${runId}-abcdefghij`, requestDigest: digest(runId), createdAt: at(n), objective: { text: "obj", truncated: false } });
+  const busy = (runId: string, n: number) => store.saveRunProgress(applyItem(store.runProgress(runId)!, item({ id: `c-${runId}`, command: "bun test" }), "started", at(n), new Set())!);
+  begin("r-t", 1); store.transition("r-t", 1, "dispatching", at(2)); store.transition("r-t", 2, "running", at(3)); busy("r-t", 4);
+  store.transition("r-t", 3, "unknown", at(5), { reasonCode: "transport_lost" });
+  expect(store.runProgress("r-t")).toMatchObject({ partial: true, current: null });
+  store.transition("r-t", 4, "completed", at(6), { reasonCode: "reconciled" });
+  // A later full save from a stale copy can never clear the flag.
+  store.saveRunProgress({ ...store.runProgress("r-t")!, partial: false, updatedAt: at(7) });
+  expect(store.runProgress("r-t")!.partial).toBe(true);
+  begin("r-r", 8); store.transition("r-r", 1, "dispatching", at(9)); store.transition("r-r", 2, "running", at(10)); busy("r-r", 11);
+  store.close();
+  const reopened = new RuntimeStore(path, at(12)); // restart: running → unknown (process_restarted)
+  try {
+    expect(reopened.getRun("r-r")!.status).toBe("unknown");
+    expect(reopened.runProgress("r-r")).toMatchObject({ partial: true, current: null });
+  } finally { reopened.close(); }
+});

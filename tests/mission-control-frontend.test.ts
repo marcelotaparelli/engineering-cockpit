@@ -156,3 +156,32 @@ test("an API failure is reported, never replaced by empty or zero data; without 
     expect(calls.some(call => call.path === "/api/mission-control")).toBe(false);
   }, app);
 });
+
+test("review: a failed refresh keeps the last data but says it is stale; missing VM observation is never 0; partial runs are labelled", async () => {
+  let fail = false;
+  const partial = missionView({ discovery_error: "msb_timeout", summary: { ...missionView().summary, vms_running: null, vms_observed: null } });
+  const gammaRun = (partial.projects[1] as any).agents[0];
+  gammaRun.run = { ...gammaRun.run, status: "completed", reason_code: "reconciled", progress_partial: true, result: { text: "Vou começar inspecionando", truncated: false } };
+  gammaRun.agent = { ...gammaRun.agent, state: "completed" };
+  await withUi(base(call => call.path === "/api/mission-control" ? (fail ? { status: 503, body: { error: { code: "runtime_unavailable" } } } : { status: 200, body: partial }) : undefined), async (ui, _calls, push) => {
+    expect(text(ui, "#mission-summary")).toContain("VMs não observadas agora");
+    expect(text(ui, "#mission-summary")).not.toContain("0 VMs");
+    const gamma = '#mission [data-vm="codex-gamma"]';
+    expect(text(ui, `${gamma} .mc-result`)).toContain("última mensagem observada pelo Cockpit; pode não ser a final");
+    expect(text(ui, `${gamma} .mc-counts`)).toContain("só o que o Cockpit observou antes de perder a execução");
+    fail = true;
+    push(`event: live\ndata: ${JSON.stringify({ kind: "status", project: "alpha", session_id: "ses-a", run_id: "run-a" })}\n\n`);
+    await Bun.sleep(1300);
+    expect(text(ui, "#mission-status")).toContain("Atualização falhou (runtime_unavailable)");
+    expect(text(ui, gamma)).toContain("codex-gamma"); // old data still visible, flagged
+  });
+});
+
+test("review: if mission.js loads after the start screen was decided, it takes over the start screen and shows its button", async () => {
+  await withUi(base(), async ui => {
+    expect(ui.document.getElementById("empty")!.hasAttribute("hidden")).toBe(false); // picker first (mission.js not loaded yet)
+    await Bun.sleep(400);
+    expect(ui.document.getElementById("mission")!.hasAttribute("hidden")).toBe(false);
+    expect(ui.document.getElementById("mission-open")!.hasAttribute("hidden")).toBe(false);
+  }, `${app}\nsetTimeout(() => {\n${mission}\n}, 250);`);
+});

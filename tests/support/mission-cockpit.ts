@@ -27,6 +27,8 @@ export interface MissionCockpit {
   runtime: RuntimeStore; execution: ExecutionService; requests: RequestLog[];
   codexTransports: Map<string, FakeCodexTransport[]>;
   vms: Array<{ name: string; status: "Running" | "Stopped" }>;
+  /** When true, the simulated `msb list` fails (discovery unavailable). */
+  discoveryDown: { value: boolean };
   stop(): Promise<void>;
 }
 
@@ -45,9 +47,10 @@ export async function startMissionCockpit(options: { codexDelayMs?: number } = {
   for (const name of MISSION_PROJECTS) await mkdir(join(base, name), { recursive: true });
   const token = [...crypto.getRandomValues(new Uint8Array(32))].map(byte => byte.toString(16).padStart(2, "0")).join("");
   const vms = MISSION_VMS.map(vm => ({ ...vm }));
+  const discoveryDown = { value: false };
   const store = new SnapshotStore(join(dir, "snapshot.sqlite"));
   const discovery = new Discovery({ source: "mock", projectsBase: base, store,
-    readOutput: async () => JSON.stringify(vms.map(vm => ({ created_at: "2026-11-09T08:00:00Z", image: "simulado/agente:1", name: vm.name, status: vm.status }))) });
+    readOutput: async () => { if (discoveryDown.value) throw new Error("simulated msb failure"); return JSON.stringify(vms.map(vm => ({ created_at: "2026-11-09T08:00:00Z", image: "simulado/agente:1", name: vm.name, status: vm.status }))); } });
   const runtime = new RuntimeStore(join(dir, "runtime", "runtime.sqlite"));
   const reserved = reservations(undefined, undefined);
   const grantStore = new GrantStore(join(dir, "runtime", "grants.sqlite"));
@@ -74,7 +77,7 @@ export async function startMissionCockpit(options: { codexDelayMs?: number } = {
   const requests: RequestLog[] = [];
   const server = startServer({ discovery, source: "mock", port: 0, security, runtime, execution, hub, log: entry => { requests.push(entry); }, audit: () => {} });
   const url = server.url.toString();
-  return { url, origin: url.slice(0, -1), token, base, runtime, execution, requests, codexTransports, vms, async stop() {
+  return { url, origin: url.slice(0, -1), token, base, runtime, execution, requests, codexTransports, vms, discoveryDown, async stop() {
     server.stop(true); await execution.close().catch(() => {}); runtime.close(); store.close(); grantStore.close(); await rm(dir, { recursive: true, force: true });
   } };
 }

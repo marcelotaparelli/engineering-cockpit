@@ -58,7 +58,7 @@ A primeira versão de `applyItem` usava o `text` do item `tool` também na **con
 
 ## 6. Testes
 
-**Comando:** `./scripts/cockpit verify`. Resultado na branch: typecheck limpo e **515/515** testes (497 do `develop` + 18 novos).
+**Comando:** `./scripts/cockpit verify`. Resultado na branch: typecheck limpo e todos os testes passando (497 do `develop` + 24 novos, contando os 6 de regressão da revisão).
 
 | Arquivo | Cobre |
 | --- | --- |
@@ -87,7 +87,8 @@ A primeira versão de `applyItem` usava o `text` do item `tool` também na **con
 ## 7. Convivência com `feat/vm-manager`
 
 - `git merge-tree` de `feat/vm-manager` com esta branch: **sem conflito**. O front ficou em arquivos próprios, e as inserções em `server.ts`, `execution.ts`, `app.js` e `index.html` ficam longe dos trechos que o VM Manager altera.
-- Resultado semântico da árvore mesclada: ver §9.
+- O único conflito é `docs/artifact.sha256`, que é gerado e se resolve com `./scripts/cockpit artifact` depois do merge. A seção do README foi posta fora do ponto que o VM Manager também edita.
+- Árvore mesclada (VM Manager + MC-1, montada com `git archive` em diretório temporário, sem branch nem worktree): typecheck limpo e 565/565 testes antes das correções da revisão. O número final está no relatório de entrega.
 
 ## 8. Riscos residuais
 
@@ -100,6 +101,33 @@ A primeira versão de `applyItem` usava o `text` do item `tool` também na **con
 | R5 | A contagem da faixa (Mission Control) e a lista (dashboard) são duas leituras do mesmo `buildDashboard` e podem divergir por um instante entre dois eventos | Ambas se atualizam no mesmo evento |
 | R6 | Código anterior não abre o banco v6 | Cópia de `data/` antes da primeira partida (§5) |
 
-## 9. Verificações finais, SHA e parecer
+## 9. Revisão independente
 
-Registrados no commit de fechamento desta branch (§9 abaixo é atualizado nele).
+Um agente independente recebeu o código e os requisitos, sem as conclusões do executor. Ele não achou bloqueador, vazamento nem falha de autorização, e confirmou como corretos:
+- autorização herdada do dashboard;
+- nenhum contato com provider e nenhuma renovação de sessão;
+- nenhuma saída de ferramenta guardada;
+- redação antes do corte;
+- separação dos quatro fatos;
+- migração v6 exata e transacional;
+- ausência de `innerHTML`;
+- lista de pendências movida e nunca duplicada.
+
+Os seis achados foram corrigidos, cada um com teste de regressão:
+
+| # | Sev. | Achado | Correção |
+| --- | --- | --- | --- |
+| 1 | média | Com a descoberta fora do ar, projetos autorizados sem sessão sumiam e o resumo dizia "0 VMs ligadas". Reproduzido | `vms_running`/`vms_observed` = `null` sem observação ("VMs não observadas agora"); todo projeto autorizado é listado, mesmo sem VM; texto vazio próprio para descoberta indisponível |
+| 2 | média | Run perdido e depois reconciliado como `completed` mostrava como fato a mensagem intermediária ("Resultado") e as contagens parciais. Reproduzido | O progresso ganha `observed_partial`, marcado ao entrar em `unknown` e nunca limpo (nem por reconcile nem por gravação de cópia antiga). A UI rotula: "só o que o Cockpit observou antes de perder a execução" e "última mensagem observada pelo Cockpit; pode não ser a final" |
+| 3 | baixa-média | Depois de reconciliar para `running`, o "Agora" de antes da perda voltava. Reproduzido | Ao entrar em `unknown` (transição normal ou recuperação na partida), o "current" gravado é apagado e o cache em memória descartado |
+| 4 | baixa | O Claude reemite o mesmo id de mensagem com texto acumulado; o resultado ficava preso ao primeiro bloco | Conclusões repetidas de mensagem ou raciocínio atualizam "última atividade" e resultado, sem contar de novo |
+| 5 | baixa | Uma atualização que falhava deixava dados antigos na tela sem aviso | `#mission-status` vira aviso: "Atualização falhou (código): exibindo dados de há X" |
+| 6 | baixa | A espera por `DOMContentLoaded` não esperava de fato (o `readyState` já é `interactive` nos scripts deferidos) | Removida. Se `mission.js` chega depois da escolha da tela inicial, ele assume (`startPending`) e mostra seu botão |
+
+Notas do revisor sem defeito:
+- o tile "Processos órfãos" diz "nenhum vivo" também quando o ledger não tem identidade, que é o comportamento herdado do dashboard;
+- o resultado tem 240 caracteres (o plano dizia 160), e não há coalescência (§3).
+
+## 10. Verificações finais
+
+Registradas no relatório de entrega com o SHA final: suíte completa, `f1-accept hermetic`, `mission-control-visual-check`, árvore mesclada com `feat/vm-manager`.

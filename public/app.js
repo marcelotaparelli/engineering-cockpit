@@ -241,13 +241,13 @@ function setPane(pane) {
 for (const tab of document.querySelectorAll('.tabs button')) tab.addEventListener('click', () => setPane(tab.dataset.pane));
 setPane('session');
 
-// MC-1: the start screen is the Mission Control (public/mission.js, loaded right after this script). All deferred scripts have
-// run by DOMContentLoaded; without mission.js (e.g. a unit test of this file alone) the project picker stays the start screen.
-const scriptsReady = document.readyState === 'loading' ? new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true })) : Promise.resolve();
+// MC-1: the start screen is the Mission Control (public/mission.js, the next deferred script). init() awaits the network before
+// it gets here, so mission.js is normally loaded already. If it is not (yet), the project picker is shown and mission.js takes
+// over the start screen as soon as it loads (startPending); without mission.js at all the picker simply stays the start screen.
+let startPending = false;
 async function showStart() {
-  await scriptsReady;
-  if (window.CockpitMission) await window.CockpitMission.show();
-  else await loadCatalog();
+  if (window.CockpitMission) { startPending = false; await window.CockpitMission.show(); }
+  else { startPending = true; await loadCatalog(); }
 }
 
 async function init() {

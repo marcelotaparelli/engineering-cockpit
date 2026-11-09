@@ -141,3 +141,43 @@ test("the static assets are served with the same CSP and nothing else is reachab
     expect(html).toContain('<script src="/mission.js" defer></script>');
   } finally { await cockpit.stop(); }
 });
+
+test("review: discovery down → VMs 'not observed' (null, never 0) and every authorized project still listed", async () => {
+  const cockpit = await startMissionCockpit();
+  try {
+    const api = await apiClient(cockpit);
+    for (const project of ["alpha", "beta", "omega"]) await api.grant(project);
+    const up = await api.get("api/mission-control");
+    expect(up.body.projects.map((project: any) => project.name)).toEqual(["alpha", "beta", "omega"]); // omega: authorized, no VM
+    expect(up.body.projects.find((project: any) => project.name === "omega").agents).toEqual([]);
+    expect(up.body.summary.vms_running).toBe(2);
+    cockpit.discoveryDown.value = true;
+    await Bun.sleep(3100); // past the 3 s display cache
+    const down = await api.get("api/mission-control");
+    expect(down.body.discovery_error).not.toBeNull();
+    expect(down.body.summary).toMatchObject({ vms_running: null, vms_observed: null });
+    expect(down.body.projects.map((project: any) => project.name)).toEqual(["alpha", "beta", "omega"]);
+  } finally { await cockpit.stop(); }
+});
+
+test("review: a run that went unknown keeps a PARTIAL record without 'current'; a reconcile never makes it whole again", async () => {
+  const cockpit = await startMissionCockpit({ codexDelayMs: 60 });
+  try {
+    const api = await apiClient(cockpit);
+    await api.grant("gamma");
+    const run = await api.send("codex-gamma", "Tarefa lenta: revisar o módulo");
+    await waitFor(() => (cockpit.runtime.runProgress(run.runId)?.current ?? null) !== null, 8000); // the agent message started
+    for (const transport of cockpit.codexTransports.get("codex-gamma") ?? []) transport.crash();
+    await waitFor(() => cockpit.runtime.getRun(run.runId)!.status === "unknown");
+    expect(cockpit.runtime.runProgress(run.runId)).toMatchObject({ partial: true, current: null });
+    // The simulated provider finishes the turn on its side; the operator reconciles from the session.
+    await Bun.sleep(1500);
+    const reconciled = await api.post(`api/runs/${run.runId}/reconcile`, {});
+    expect(reconciled.status).toBe(200);
+    const view = await api.get("api/mission-control");
+    const gamma = agent(view, "codex-gamma");
+    expect(gamma.run.progress_partial).toBe(true);
+    expect(gamma.run.current).toBeNull();
+    expect(cockpit.runtime.getRun(run.runId)!.executionCount).toBe(1);
+  } finally { await cockpit.stop(); }
+});

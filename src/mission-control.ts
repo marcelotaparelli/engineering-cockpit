@@ -64,6 +64,8 @@ function runView(store: RuntimeStore, run: RunRecord, progress: RunProgress | nu
     // Only a completed run has a "result"; a failed/interrupted/unknown one never shows its last message as an outcome.
     result: run.status === "completed" && progress?.result ? { text: progress.result.text, truncated: progress.result.truncated } : null,
     progress_recorded: progress !== null,
+    // The run went `unknown` at some point: counts, files and the result excerpt are only what was observed before the loss.
+    progress_partial: progress?.partial ?? false,
     metrics: { input_tokens: metrics.inputTokens, output_tokens: metrics.outputTokens, cached_input_tokens: metrics.cachedInputTokens,
       token_scope: metrics.tokenScope, duration_ms: metrics.durationMs },
   };
@@ -96,9 +98,13 @@ export function buildMissionControl(input: MissionControlInput): Record<string, 
   for (const item of dashboard.attention) {
     if (typeof item.project === "string") attentionByProject.set(item.project, (attentionByProject.get(item.project) ?? 0) + 1);
   }
-  const projects = [...byProject].filter(([name]) => name !== "").sort((a, b) => a[0].localeCompare(b[0])).map(([name, members]) => ({
+  // Every AUTHORIZED project is listed, even without an observed VM or a session (e.g. while discovery is down): an authorized
+  // project never silently disappears. Unauthorized/reserved ones never get a card (their VMs are not in the dashboard either).
+  for (const project of grants) if (!byProject.has(project)) byProject.set(project, []);
+  const projects = [...byProject].filter(([name]) => name !== "" && grants.includes(name)).sort((a, b) => a[0].localeCompare(b[0])).map(([name, members]) => ({
     name, attention: attentionByProject.get(name) ?? 0, agents: members,
   }));
+  const observed = input.snapshot !== null;
   const runs = store.runCounts(grants, since);
   const reliability = dashboard.reliability;
   return {
@@ -109,8 +115,9 @@ export function buildMissionControl(input: MissionControlInput): Record<string, 
     discovery_error: dashboard.discovery_error,
     summary: {
       // Four different things, never merged: machines on, agents with live work, runs not yet ended, runs that ended.
-      vms_running: agents.filter(agent => agent.vm.state === "running").length,
-      vms_observed: agents.filter(agent => agent.vm.state !== "unknown").length,
+      // null = not observed now (discovery failed): never shown as zero.
+      vms_running: observed ? agents.filter(agent => agent.vm.state === "running").length : null,
+      vms_observed: observed ? agents.filter(agent => agent.vm.state !== "unknown").length : null,
       agents_active: agents.filter(agent => agent.agent.active).length,
       runs_active: runs.active,
       recent: { window_ms: RECENT_WINDOW_MS, since, completed: runs.completed, failed: runs.failed, interrupted: runs.interrupted, unknown: runs.unknown },

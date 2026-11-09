@@ -36,6 +36,8 @@ export interface RunProgress {
   fileChanges: number;
   files: string[];
   result: Excerpt | null;
+  /** The run went `unknown` at some point: what is recorded is only what the Cockpit observed before it lost the run. */
+  partial: boolean;
   updatedAt: string;
 }
 
@@ -78,7 +80,7 @@ function statusOf(item: ActivityItem): ProgressStatus | null {
 }
 
 export function emptyProgress(runId: string, at: string, objective: Excerpt | null = null): RunProgress {
-  return { runId, objective, current: null, last: null, itemsCompleted: 0, commands: 0, commandsFailed: 0, fileChanges: 0, files: [], result: null, updatedAt: at };
+  return { runId, objective, current: null, last: null, itemsCompleted: 0, commands: 0, commandsFailed: 0, fileChanges: 0, files: [], result: null, partial: false, updatedAt: at };
 }
 
 /**
@@ -92,7 +94,14 @@ export function applyItem(previous: RunProgress, item: ActivityItem, phase: "sta
   if (!finished) return { ...previous, current: { ...activity, itemId: item.id, since: at }, updatedAt: at };
   // A completed tool keeps the hint it had when it started (same item), never anything from its completed form.
   if (activity.kind === "tool" && previous.current?.itemId === item.id) activity = { ...activity, hint: previous.current.hint };
-  if (seen.has(item.id)) return null;
+  if (seen.has(item.id)) {
+    // Claude re-emits the SAME message id with the accumulated text for every text block: the newer form replaces the older
+    // (last activity time, result excerpt) but is never counted again. Any other repeated completion changes nothing.
+    if (activity.kind !== "agent_message" && activity.kind !== "reasoning") return null;
+    const again: RunProgress = { ...previous, last: { ...activity, status: statusOf(item), at }, updatedAt: at };
+    if (activity.kind === "agent_message") { const result = excerpt(item.text, PROGRESS_LIMITS.result); if (result) again.result = result; }
+    return again;
+  }
   if (seen.size < PROGRESS_LIMITS.completedIds) seen.add(item.id);
   const next: RunProgress = { ...previous, last: { ...activity, status: statusOf(item), at }, itemsCompleted: previous.itemsCompleted + 1, updatedAt: at };
   if (previous.current?.itemId === item.id) next.current = null;

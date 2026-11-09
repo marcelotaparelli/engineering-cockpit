@@ -757,6 +757,8 @@ export class ExecutionService {
     if (current.status === next && options.providerRunId === undefined) return current;
     try {
       const updated = this.#store.transition(runId, current.lifecycleVersion, next, this.#iso(), options);
+      // MC-1: the store marked the progress partial and dropped "current"; a cached copy must not write them back.
+      if (next === "unknown") for (const active of this.#active.values()) if (active.runId === runId) delete active.progress;
       this.#hub.journal();
       return updated;
     } catch (error) {
