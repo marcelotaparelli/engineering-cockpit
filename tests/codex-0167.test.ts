@@ -86,6 +86,7 @@ describe("Codex 0.167.0 diagnosis and adapter shape", () => {
     const drifted = compareShapes(fixture.initialize, { data: [{ id: 1, status: { type: "brandNew" }, updatedAt: "x" }], nextCursor: null });
     expect(drifted.divergences.some(item => item.blocking)).toBe(true);
     expect(compareShapes({ ...fixture.initialize, userAgent: "engineering-cockpit/0.168.0 (x)" }, fixture.listResponse).version).toBe("0.168.0");
+    expect(SUPPORTED_CODEX_APP_SERVER_VERSIONS.has("0.168.0")).toBe(false);
   });
 
   test("adapter maps the 0.167.0 thread/list row from id/status/updatedAt only and ignores the additive Thread fields", async () => {
@@ -163,6 +164,20 @@ describe("Codex 0.167.0 contracts the adapter depends on (streaming, approvals, 
     await expect(connection.decideApproval({ sessionId: "s", runId: "t", requestId: "other" }, { decision: "approve" })).rejects.toMatchObject({ code: "provider_approval_invalid" });
     await connection.decideApproval({ sessionId: "s", runId: "t", requestId: "a-1" }, { decision: "approve" });
     expect(rpc.responses).toEqual([{ id: "a-1", result: { decision: "accept" } }]);
+  });
+
+  test("an unknown command-approval kind (humanCommand) fails closed as request.unsupported, never as an approval", async () => {
+    const rpc = new FakeRpc(method => method === "initialize" ? fixture.initialize : {});
+    rpc.inbound.push(
+      { method: "item/commandExecution/requestApproval", params: { threadId: "s", turnId: "t", itemId: "i", kind: "humanCommand" }, requestId: "h-1" },
+      { method: "item/commandExecution/requestApproval", params: { threadId: "s", turnId: "t", itemId: "i", kind: "writeStdin" }, requestId: "w-1" },
+    );
+    const connection = await new CodexAppServerAdapter(() => rpc).connect(target); await connection.initialize();
+    const events: ProviderEvent[] = [];
+    for await (const event of connection.events()) events.push(event);
+    expect(events.map(event => event.type)).toEqual(["request.unsupported", "approval.requested"]);
+    await expect(connection.decideApproval({ sessionId: "s", runId: "t", requestId: "h-1" }, { decision: "approve" })).rejects.toMatchObject({ code: "provider_approval_invalid" });
+    expect(rpc.responses).toEqual([]);
   });
 
   test("history and reconciliation read the unchanged thread/read turn shape", async () => {

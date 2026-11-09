@@ -351,7 +351,10 @@ class CodexConnection implements ProviderConnection {
       this.#pendingApprovals.delete(this.#approvalKey(requestId));
       return { type: "approval.resolved", occurredAt: now(), sessionId: string(params.threadId), runId: null, requestId };
     }
-    if (SUPPORTED_SERVER_REQUESTS.has(message.method) && message.requestId !== undefined) {
+    // Fail closed on approval kinds we do not understand (0.167.0 adds `humanCommand`, only sent to clients that opt in via
+    // `requiredHumanApproval`, which the Cockpit never does). It must never be offered as an ordinary command approval.
+    const unknownKind = message.method === "item/commandExecution/requestApproval" && params.kind !== undefined && params.kind !== "command" && params.kind !== "writeStdin";
+    if (SUPPORTED_SERVER_REQUESTS.has(message.method) && message.requestId !== undefined && !unknownKind) {
       const sessionId = string(params.threadId); const runId = string(params.turnId);
       const key = this.#approvalKey(message.requestId);
       if (this.#pendingApprovals.has(key)) throw new SafeError("provider_response_invalid");

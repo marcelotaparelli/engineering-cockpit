@@ -22,13 +22,14 @@ Método = o mesmo da 0.166.0 (`docs/e0-homologacao.md` §1): comparar o schema g
 
 - `turn/start` com modelo real, streaming de deltas, approval ao vivo, `turn/interrupt` e histórico de uma thread materializada na 0.167.0 (exigem login e consomem quota; proibidos aqui). Cobertura equivalente apenas por teste de contrato com frames no formato do schema.
 - Os campos exatos que o Arch viu em `thread/list` (o JSON do diagnóstico traz só a contagem/nomes e não foi anexado). O schema indica que são os de `Thread`; a linha do fixture é derivada do schema, não captura ao vivo (uma thread não materializada não é listada).
-- O `humanCommand` nunca deveria chegar (capability não declarada). Se chegar, o adapter o trata como aprovação de comando comum (o campo `kind` não é lido; o mesmo ocorre hoje com `writeStdin`). Residual aceito e documentado.
+- Também sem verificação ao vivo na 0.167.0: `thread/resume`, `thread/tokenUsage/updated`, classificação de `codexErrorInfo`, reconcile de thread materializada e a semântica de runtime de `on-request` (invisível no schema). O schema não é a fiação completa (ex.: `readStates` e `emittedAtMs` não são declarados; `readStates` real é `{}`), por isso a checagem ao vivo no Arch importa. Duas afirmações dependem do relato do operador, sem anexo: "diagnose do Arch só com divergências aditivas" e a rejeição pré-pin foi reproduzida aqui, não no Arch.
+- `humanCommand` nunca deveria chegar (capability `requiredHumanApproval` não declarada; gate visto só na descrição do schema, não em runtime). Por segurança o adapter agora falha fechado: um `kind` de aprovação de comando diferente de `command`/`writeStdin` vira `request.unsupported` (nunca uma aprovação), com teste. Achado da revisão independente.
 
 ## Alterações
 
-- `src/codex-adapter.ts`: `0.167.0` no conjunto pinado (única mudança de comportamento). Validators, regex do token e demais pins intactos; 0.165.0, 0.168.0, 0.167.1 etc. continuam rejeitados (teste).
+- `src/codex-adapter.ts`: `0.167.0` no conjunto pinado e fail-closed para `kind` de aprovação desconhecido (`humanCommand`). Validators, regex do token e demais pins intactos; 0.165.0, 0.168.0, 0.167.1 etc. continuam rejeitados (teste).
 - `fixtures/m0b/codex-0.167.0.json` (identidade sanitizada de execução real + `evidence` explicando o que é real e o que é derivado do schema).
-- `tests/codex-0167.test.ts` (novo, 10 testes): conjunto exato de versões, vizinhas/malformadas rejeitadas, regras do token, initialize estrito, diagnose PASS, adapter × thread/list 0.167, `capabilities: {}`, fluxo completo pelo `MsbStdioTransport` real (handshake, list, turn/started, `thread/section/changed`, delta, approval, resolved, completed, interrupt), approvals accept/decline, histórico e reconcile.
+- `tests/codex-0167.test.ts` (novo, 11 testes): conjunto exato de versões, vizinhas/malformadas rejeitadas, regras do token, initialize estrito, diagnose PASS, adapter × thread/list 0.167, `capabilities: {}`, fluxo completo pelo `MsbStdioTransport` real (handshake, list, turn/started, `thread/section/changed`, delta, approval, resolved, completed, interrupt), approvals accept/decline, histórico e reconcile.
 - `tests/protocol-diagnose.test.ts`: o teste que usava `0.167.0` como "versão não pinada" passa a usar `0.168.0`.
 - Docs: este arquivo, `docs/e0-homologacao.md`, `docs/runbook.md`.
 
