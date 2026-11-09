@@ -57,7 +57,7 @@ COCKPIT_MODE=host COCKPIT_HOST_CONFIRMED=yes COCKPIT_E0_DIAGNOSE_CONFIRMED=yes \
 COCKPIT_DIAGNOSE_VM=codex-cockpit-e0-test ./scripts/cockpit protocol-diagnose; echo "exit=$?"
 ```
 - **PASS:** exit 0, `"overall":"PASS"`, `server_version":"0.166.0"`, `version_pinned:true`, nenhuma divergência com `blocking:true`.
-- **FAIL (exit 1):** `reason` = `version_not_pinned` (versão diferente de 0.163/0.164/0.166 na VM), `structural_divergence` (lista dos campos) ou código de transporte. **Pare e me envie o JSON** (ele é seguro para colar).
+- **FAIL (exit 1):** `reason` = `version_not_pinned` (versão diferente de 0.163/0.164/0.166/0.167 na VM), `structural_divergence` (lista dos campos) ou código de transporte. **Pare e me envie o JSON** (ele é seguro para colar).
 - exit 2 = pré-condição (consentimento, VM ausente/parada). Não é aceite.
 
 ### Etapa B — smoke M0b.1a existente (opcional, redundante com A)
@@ -104,7 +104,7 @@ git -C ~/sandboxes/agent/projects/engineering-cockpit status --short   # PASS = 
 ## 6. Bloqueios que dependem do operador
 1. Ler o launcher (3.0) e **autorizar** a criação/início de `codex-cockpit-e0-test` (3.2–3.3). Eu não conheço a CLI exata do launcher.
 2. Autenticação do Codex via `shared/codex-auth` precisa estar válida na VM nova; sem isso D3 falha por autenticação do provider (não é defeito do Cockpit). Prompts D3–D7 usam o modelo real (custo/quota).
-3. Se a VM do Arch reportar versão ≠ 0.163/0.164/0.166, A falha com `version_not_pinned`: fixar a nova versão exige o JSON de A (nunca relaxar para "qualquer versão").
+3. Se a VM do Arch reportar versão ≠ 0.163/0.164/0.166/0.167, A falha com `version_not_pinned`: fixar a nova versão exige o JSON de A (nunca relaxar para "qualquer versão").
 4. Riscos residuais herdados e não tratados aqui: janela TOCTOU do `msb exec --stream` em VM parada; `shared/codex-auth` cruzando projetos; sessão local expira em 30 min.
 
 ## D7 automatizado (`e0-recovery-test`)
@@ -126,6 +126,7 @@ Sequência: pré-condições → 1 prompt (consome quota; `sleep 300`) → run a
 | --- | --- |
 | E0-D7 (recuperação após `SIGKILL` do Cockpit, reconciliação sem reenvio/duplicação) | **PASS real** |
 | Codex 0.166.0 | homologado (pin em `SUPPORTED_CODEX_APP_SERVER_VERSIONS`) |
+| Codex 0.167.0 | pin adicionado por hotfix, evidência estrutural/local (ver `docs/codex-0167-hotfix.md`); fluxo real com modelo ainda a confirmar no Arch |
 | Login, sessões, prompts reais, histórico | funcionando |
 | Interrupção | validada |
 | Aprovação e rejeição reais | validadas |

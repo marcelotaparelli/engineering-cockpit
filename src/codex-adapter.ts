@@ -20,8 +20,9 @@ const DEFAULT_CAPABILITIES: ProviderCapabilities = Object.freeze({
   reconcile: "provider",
 });
 
-// Each version is pinned only after its initialize/thread/list shape was observed (see docs/e0-homologacao.md for 0.166.0).
-export const SUPPORTED_CODEX_APP_SERVER_VERSIONS: ReadonlySet<string> = new Set(["0.163.0", "0.164.0", "0.166.0"]);
+// Each version is pinned only after its initialize/thread/list shape was observed (see docs/e0-homologacao.md for 0.166.0
+// and docs/codex-0167-hotfix.md for 0.167.0). Unknown versions stay rejected: never relax this to a range or a prefix.
+export const SUPPORTED_CODEX_APP_SERVER_VERSIONS: ReadonlySet<string> = new Set(["0.163.0", "0.164.0", "0.166.0", "0.167.0"]);
 const CODEX_APP_SERVER_PROTOCOL = "codex-app-server-jsonl-v1";
 export const INITIALIZE_FIELDS = Object.freeze(["codexHome", "platformFamily", "platformOs", "userAgent"] as const);
 // The originator/version is a complete whitespace-delimited product token.

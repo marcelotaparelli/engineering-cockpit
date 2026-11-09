@@ -54,7 +54,7 @@ O pin é proposital (decisão D7): cada versão só entra depois que o formato d
    COCKPIT_MODE=host COCKPIT_HOST_CONFIRMED=yes COCKPIT_E0_DIAGNOSE_CONFIRMED=yes \
    COCKPIT_DIAGNOSE_VM=<vm-codex-de-teste> ./scripts/cockpit protocol-diagnose; echo "exit=$?"
    ```
-2. Exit `0` (PASS estrutural, sem divergência bloqueante): em uma branch, acrescente a versão a `SUPPORTED_CODEX_APP_SERVER_VERSIONS`. Adicione uma fixture em `fixtures/m0b/` e um teste, como foi feito para a 0.166.0 em `docs/e0-homologacao.md`. Rode `./scripts/cockpit verify` e `./scripts/cockpit artifact` e faça o commit.
+2. Exit `0` (PASS estrutural, sem divergência bloqueante): em uma branch, acrescente a versão a `SUPPORTED_CODEX_APP_SERVER_VERSIONS`. Adicione uma fixture em `fixtures/m0b/` e um teste, como foi feito para a 0.166.0 em `docs/e0-homologacao.md` e para a 0.167.0 em `docs/codex-0167-hotfix.md` (compare o schema gerado com `codex app-server generate-json-schema` da versão anterior). Rode `./scripts/cockpit verify` e `./scripts/cockpit artifact` e faça o commit.
 3. Exit `1` (divergência bloqueante): não fixe a versão. O adapter precisa de mudança. Até lá, mantenha o CLI anterior na VM.
 4. Exit `2`: pré-condição não atendida (confirmação, VM ausente ou parada). Nada foi verificado.
 

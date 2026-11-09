@@ -1,0 +1,10 @@
+{
+  "evidence": {
+    "initialize": "sanitized from a real local run of codex-cli 0.167.0 (app-server stdio, empty CODEX_HOME, no model call): same 4 fields and envelope {id,result} as 0.166.0; only the version token and host string differ",
+    "listResponse": "top-level keys observed live on 0.167.0 (backwardsCursor, data, nextCursor, readStates; identical to 0.166.0). The row is NOT a live capture (an unmaterialized thread is not listed): it is built from the 0.167.0 generated JSON schema `Thread` (required: cliVersion, createdAt, cwd, ephemeral, id, modelProvider, preview, projectId, sessionId, source, status, turns, updatedAt; optional: section, sectionEnteredAt, recencyAt, ...), which is byte-equivalent to the 0.166.0 one.",
+    "notification": "thread/section/changed is new in 0.167.0 (schema ThreadSectionChangedNotification {threadId, sectionId|null}); the adapter does not consume it"
+  },
+  "initialize": {"userAgent":"engineering-cockpit/0.167.0 (Arch Linux; x86_64) unknown (engineering-cockpit; m0b.1a)","codexHome":"/sanitized/codex-home","platformFamily":"unix","platformOs":"linux"},
+  "listResponse": {"backwardsCursor":null,"data":[{"id":"session-provider-167","sessionId":"session-provider-167","projectId":"project-167","status":{"type":"idle"},"updatedAt":1792886400,"createdAt":1792886000,"recencyAt":1792886400,"cliVersion":"0.167.0","cwd":"/workspace","ephemeral":false,"modelProvider":"openai","preview":"","source":"appServer","section":null,"sectionEnteredAt":null,"turns":[]}],"nextCursor":null,"readStates":[]},
+  "sectionChanged": {"method":"thread/section/changed","emittedAtMs":1792886400000,"params":{"threadId":"session-provider-167","sectionId":null}}
+}

@@ -39,9 +39,9 @@ describe("E0 protocol diagnostic", () => {
   });
 
   test("unpinned version with identical shape fails as version_not_pinned", async () => {
-    const h = setup(new Fake({ ...fixture.initialize, userAgent: "engineering-cockpit/0.167.0 (x)" }));
+    const h = setup(new Fake({ ...fixture.initialize, userAgent: "engineering-cockpit/0.168.0 (x)" }));
     const report = await runProtocolDiagnosis(h.overrides);
-    expect(report).toMatchObject({ overall: "FAIL", reason: "version_not_pinned", server_version: "0.167.0", version_pinned: false });
+    expect(report).toMatchObject({ overall: "FAIL", reason: "version_not_pinned", server_version: "0.168.0", version_pinned: false });
   });
 
   test("structural drift is reported by field name only", async () => {
@@ -77,14 +77,14 @@ describe("E0 protocol diagnostic", () => {
     }
   });
 
-  test("adapter accepts the 0.166.0 fixture and still rejects 0.165.0 and 0.167.0", async () => {
+  test("adapter accepts the 0.166.0 fixture and still rejects 0.165.0 and 0.168.0", async () => {
     const target = { provider: "codex" as const, projectId: "e0-test", vmName: "codex-e0-test", vmInstanceId: null, discoveryVersion: "v" };
     const ok = await new CodexAppServerAdapter(() => new Fake()).connect(target);
     expect(await ok.initialize()).toEqual({ provider: "codex", protocolVersion: "codex-app-server-jsonl-v1", serverVersion: "0.166.0" });
     expect(await ok.listSessions(undefined, 1)).toEqual({
       sessions: [{ ref: { id: "session-provider-166" }, status: "idle", updatedAt: "2026-10-25T00:00:00.000Z" }], nextCursor: null,
     });
-    for (const version of ["0.165.0", "0.167.0"]) {
+    for (const version of ["0.165.0", "0.168.0"]) {
       const bad = await new CodexAppServerAdapter(() => new Fake({ ...fixture.initialize, userAgent: `engineering-cockpit/${version} (x)` })).connect(target);
       await expect(bad.initialize()).rejects.toMatchObject({ code: "provider_version_unsupported" });
     }
