@@ -217,6 +217,7 @@ async function sessionLost() {
 function stopStream() { if (state.stream) { state.stream.abort(); state.stream = null; } }
 function showLogin() {
   stopStream();
+  if (window.CockpitMission) window.CockpitMission.reset(); // MC-1
   state.csrf = null; state.proof = null; state.dashboard = null;
   sessionClock.expiresAt = null; renderSessionBadge();
   try { sessionStorage.removeItem('cockpit_session_proof'); } catch {}
@@ -230,6 +231,7 @@ function showLogin() {
 function showApp() {
   $('login').hidden = true; $('logout').hidden = false; $('app').hidden = false; $('refresh').hidden = false; $('live').hidden = false; $('projects-open').hidden = false;
   if (!state.dashboard) { $('agents').replaceChildren(el('li', 'Carregando agentes…', 'empty-list')); setLive('conectando…', 'warn'); }
+  if (window.CockpitMission) window.CockpitMission.appShown(); // MC-1
 }
 function setLive(text, tone) { $('live').textContent = text; $('live').className = `badge conn ${tone}`; }
 function setPane(pane) {
@@ -238,6 +240,15 @@ function setPane(pane) {
 }
 for (const tab of document.querySelectorAll('.tabs button')) tab.addEventListener('click', () => setPane(tab.dataset.pane));
 setPane('session');
+
+// MC-1: the start screen is the Mission Control (public/mission.js, loaded right after this script). All deferred scripts have
+// run by DOMContentLoaded; without mission.js (e.g. a unit test of this file alone) the project picker stays the start screen.
+const scriptsReady = document.readyState === 'loading' ? new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true })) : Promise.resolve();
+async function showStart() {
+  await scriptsReady;
+  if (window.CockpitMission) await window.CockpitMission.show();
+  else await loadCatalog();
+}
 
 async function init() {
   if (!state.proof) {
@@ -253,7 +264,7 @@ async function init() {
     await loadDashboard();
     connectStream();
     if (state.vm) await selectVm(state.vm, state.sessionId);
-    else await loadCatalog(); // nothing selected: the project picker is the start screen
+    else await showStart(); // nothing selected: the Mission Control (MC-1) is the start screen
   } catch (error) { if (error.status !== 401) showError(`Falha ao iniciar: ${error.code}`); }
 }
 
@@ -275,7 +286,7 @@ $('login').addEventListener('submit', async event => {
     await loadDashboard();
     connectStream();
     if (state.vm) await selectVm(state.vm, state.sessionId);
-    else await loadCatalog(); // same start screen as a resumed session: the project picker
+    else await showStart(); // same start screen as a resumed session
   } catch {
     $('login-error').textContent = 'Credencial recusada ou limite de tentativas atingido.';
     $('login-error').hidden = false;
@@ -568,6 +579,7 @@ const catalogState = { data: null, confirm: null, busy: false, message: null };
 function projectsVisible() { return !$('app').hidden && !$('empty').hidden; }
 async function showProjects() {
   ++selectToken; // a selection still loading must not reopen a session over the picker
+  if (window.CockpitMission) window.CockpitMission.hide(); // MC-1
   state.vm = null; state.sessionId = null; saveView();
   for (const node of document.querySelectorAll('.agent')) node.setAttribute('aria-pressed', 'false');
   $('session-view').hidden = true; $('empty').hidden = false;
@@ -687,6 +699,7 @@ async function selectVm(vmName, sessionId) {
   for (const node of document.querySelectorAll('.agent')) node.setAttribute('aria-pressed', String(node.dataset.vm === vmName));
   setPane('session');
   const vm = state.dashboard && state.dashboard.vms.find(item => item.vm_name === vmName);
+  if (window.CockpitMission) window.CockpitMission.hide(); // MC-1: a session opens over the Mission Control
   $('empty').hidden = true; $('session-view').hidden = false;
   $('vm-title').textContent = vmName;
   $('vm-meta').textContent = vm ? `Projeto ${vm.project} · ${vm.provider} · VM ${vm.vm_state === 'running' ? 'ligada' : vm.vm_state === 'stopped' ? 'parada' : 'não observada'}${vm.orphaned ? ' · órfã' : ''}` : 'VM não observada agora';
@@ -1036,6 +1049,7 @@ function scheduleRefresh() {
 }
 async function refreshAll() {
   await loadDashboard();
+  if (window.CockpitMission) await window.CockpitMission.refresh(); // MC-1 (only while it is visible)
   if (projectsVisible() && !catalogState.busy && !catalogState.confirm) await loadCatalog();
   if (state.sessionId) await loadSession(false);
 }
@@ -1051,6 +1065,7 @@ function onJournal(event) {
   }
 }
 function onLive(event) {
+  if (window.CockpitMission) window.CockpitMission.onLive(event); // MC-1: debounced refresh of the overview, never on text deltas
   // Deltas are recorded for every visible session (bounded), so switching sessions mid-answer loses nothing.
   if (event.kind === 'delta' && event.itemId && !state.completedItems.has(event.itemId) && !state.endedRuns.has(event.run_id)) recordDelta(event);
   if (event.kind === 'item' && event.phase === 'completed' && event.item && event.item.id) {

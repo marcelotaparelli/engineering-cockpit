@@ -106,3 +106,14 @@ Sem tela, cor ou componente novo. Os tokens e a linguagem de estados da v1.1 for
 - **Sem suporte** (`s-unsupported`): VM observada que o Cockpit não opera (provider sem adapter ou reservada em `COCKPIT_RESERVED_VMS`). Usa a cor *paused*, como ocioso e offline, com um **quadrado vazado** como forma, distinta do círculo vazado de ocioso/offline. A linha seguinte diz o motivo. Antes, essas VMs apareciam como "Offline · VM parada", mesmo ligadas.
 - **Aviso de sessão** (`#session`, `badge conn warn`): fica oculto até faltarem 5 min para a sessão expirar e usa o mesmo âmbar com anel do "reconectando…". Em ≤ 900 px ocupa uma terceira linha do cabeçalho, só enquanto visível.
 - Evidência: `docs/evidence/ui-f1-2026-11-08/` (Chromium headless, mock).
+
+## MC-1 (Mission Control)
+Sem token novo. Componentes em `public/mission.css`:
+- **Cartões de projeto:** `.catalog-item`, com faixa âmbar à esquerda quando há pendência.
+- **Agente dentro do cartão:** pares rótulo/valor (`.mc-row`). A linha "Agora" é azul (`--ec-running`), e dado ausente aparece em itálico discreto.
+- **Tiles de saúde:** número em `--surface-console` com `--mono`; título em `--font-display` caixa alta.
+- **Rótulo de seção:** `/` azul, como nas demais áreas.
+- **Sem gauge nem barra de progresso:** não há percentual honesto para desenhar.
+- **Desktop:** enquanto o Mission Control está aberto, a coluna "Precisa de você" é escondida, porque a lista vai para a faixa da tela.
+- **Mobile (≤ 900 px):** o botão "Mission Control" fica na primeira linha do cabeçalho, entre a marca e "Sair". O cabeçalho continua em 2 linhas.
+- Evidência: `docs/evidence/mission-control-mock-2026-11-09/`.

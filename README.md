@@ -37,6 +37,17 @@ COCKPIT_PROJECTS_BASE="$HOME/sandboxes/agent/projects" COCKPIT_ALLOWED_PROJECTS=
 
 Comandos, regras de preservação do `data/` e recuperação: [docs/runbook.md](docs/runbook.md) §"Serviço systemd de usuário". Decisões: [ADR-0003](docs/adr-0003-f1-sessao-deslizante-e-servico.md).
 
+## Mission Control (MC-1, não integrado)
+
+A tela inicial passa a mostrar, sem abrir conversas, o que cada agente dos projetos autorizados está fazendo:
+- objetivo (o seu prompt, em excerto redigido);
+- o que o agente relatou estar fazendo agora;
+- última atividade, comandos e arquivos;
+- resultado de execuções concluídas;
+- pendências e saúde do sistema.
+
+VM ligada, agente ativo, execução em andamento e execução concluída aparecem sempre separados. Nada de percentual, ETA ou custo. A tela não consulta providers e não renova a sessão. O banco de runtime migra para o **schema v6** (aditivo): guarde uma cópia de `data/` antes da primeira partida se quiser poder voltar. Detalhes: [docs/mission-control-mc1.md](docs/mission-control-mc1.md); planejamento: [docs/mission-control.md](docs/mission-control.md).
+
 ## Histórico de marcos
 
 M0a e M0a.2 trouxeram a descoberta somente leitura. M0b.1a criou a fundação de provider, transporte e runtime; o smoke no Arch passou em 26/10, por atestado do operador. M0b.1b adicionou autenticação local, CSRF e autorização por projeto, VM e run. A Fatia 3 acrescentou sessões, runs idempotentes, SSE, interrupt, aprovações, reconcile e o painel. Os marcos seguintes:

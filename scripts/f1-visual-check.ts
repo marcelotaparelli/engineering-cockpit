@@ -77,6 +77,9 @@ try {
   // L6: reserved by configuration and provider without adapter → "Sem suporte", never "Offline · VM parada" for a reason it is not.
   const chip = (vm: string) => `(document.querySelector('.agent[data-vm="${vm}"] .chip') || {}).textContent`;
   // P-D4: a reserved VM reserves its whole project, so it is no longer an agent row: the project is "Reservado" in Projetos.
+  // MC-1 (P-MC1): the start screen is the Mission Control; the project picker is one click away ("Projetos").
+  await a.until(`!document.getElementById('mission').hidden`);
+  await a.js(`document.getElementById('projects-open').click(); true`);
   await a.until(`!!document.querySelector('#catalog .catalog-item[data-project="vault"]')`);
   check("L6/P-D4: VM reservada (COCKPIT_RESERVED_VMS) reserva o projeto: Reservado em Projetos, fora da lista de agentes", await a.js<boolean>(`document.querySelector('#catalog .catalog-item[data-project="vault"]').textContent.includes('Reservado') && !document.querySelector('#catalog .catalog-item[data-project="vault"] button.grant') && !document.getElementById('agents').textContent.includes('vault')`));
   check("L6: provider sem suporte (opencode) = Sem suporte", await a.js<boolean>(`${chip("opencode-lab")} === 'Sem suporte'`));

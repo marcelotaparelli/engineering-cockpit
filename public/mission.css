@@ -1,0 +1,66 @@
+/* MC-1 — Mission Control (docs/mission-control.md §B.7). Only existing tokens and components of the design system v1.1:
+   panels and cards (.catalog-item), chips and state shapes, the "/" section label. No gauge, no progress bar: there is no
+   honest percentage to draw. */
+
+.mission { height: 100%; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 18px; }
+.mission[hidden] { display: none; }
+.mission-head { display: grid; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.mission-head h2, .mc-section {
+  font: 600 .9rem/1.3 var(--font-display); font-stretch: expanded; letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--ec-steel);
+  display: flex; align-items: center; gap: 8px; margin: 0;
+}
+.mc-section { font-size: .78rem; margin-bottom: 8px; }
+.mission-head h2::before, .mc-section::before { content: "/"; color: var(--ec-forge-blue); font-weight: 700; text-shadow: 0 0 10px rgba(31, 118, 255, .6); }
+.mission-summary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mc-fact { font-size: .72rem; }
+
+/* "Precisa de você": the inbox list itself is moved here while the Mission Control is shown (never duplicated). */
+#mission-attention-slot .inbox { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; align-items: start; }
+
+.mission-projects { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+.mc-project.mc-hot { border-left: 3px solid var(--ec-warning); }
+.mc-agent { display: grid; gap: 4px; padding: 10px 0 2px; border-top: 1px solid var(--line); }
+.mc-agent .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mc-agent .name { flex: 0 1 auto; }
+.mc-agent .mc-agent-state { margin-left: auto; }
+.mc-row { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 8px; font-size: .82rem; line-height: 1.35; }
+.mc-label { color: var(--muted); font-size: .74rem; text-transform: uppercase; letter-spacing: .04em; padding-top: 1px; }
+.mc-value { color: var(--ec-steel-2); overflow-wrap: anywhere; }
+.mc-objective .mc-value, .mc-result .mc-value { color: var(--ec-steel); }
+.mc-now .mc-value { color: var(--ec-running); }
+.mc-missing .mc-value { color: var(--muted); font-style: italic; }
+.mc-reason .mc-value { color: #ffd9dc; }
+.mc-files .mc-value { font-family: var(--mono); font-size: .76rem; }
+.mc-agent .actions { display: flex; gap: 8px; padding-top: 4px; }
+.mc-others { padding-top: 6px; border-top: 1px dashed var(--line); }
+.mission-idle summary { cursor: pointer; color: var(--ec-steel-2); font-size: .85rem; margin-bottom: 8px; }
+
+.mission-health { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.mc-tile { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-top-color: var(--edge-hi); border-radius: var(--r-md); background: var(--panel-fill); box-shadow: var(--edge-sheen); }
+.mc-tile-title { font: 600 .66rem/1.2 var(--font-display); letter-spacing: var(--tracking-label); text-transform: uppercase; color: var(--ec-steel-3); }
+.mc-tile-value { font-family: var(--mono); font-size: 1.25rem; color: var(--ec-steel); background: var(--surface-console); border-radius: var(--r-sm); padding: 2px 8px; justify-self: start; }
+
+#mission-open[aria-current="page"] { color: var(--ec-steel); border-color: var(--line-2); }
+
+/* Desktop: while the Mission Control is shown, "Precisa de você" lives in it, so the right column is not needed. */
+@media (min-width: 901px) {
+  .app[data-view="mission"] { grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); }
+  .app[data-view="mission"] .pane-inbox { display: none; }
+}
+@media (min-width: 901px) and (max-width: 1200px) {
+  .app[data-view="mission"] { grid-template-columns: 240px minmax(0, 1fr); }
+}
+/* Mobile: one column, attention first; the header keeps the Mission Control button as the way home. */
+@media (max-width: 900px) {
+  .mission { padding: 12px; gap: 14px; }
+  .mission-projects, #mission-attention-slot .inbox { grid-template-columns: minmax(0, 1fr); }
+  .mc-row { grid-template-columns: 92px minmax(0, 1fr); }
+  .mission-health { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Header stays two rows (v1.1): the button joins the first row, between the brand and "Sair". */
+  .topbar { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .topbar #mission-open { grid-area: 1 / 2; padding: 4px 8px; font-size: .78rem; white-space: nowrap; }
+  .topbar #logout { grid-area: 1 / 3; }
+  .topbar #source { grid-area: 2 / 1 / 3 / 3; }
+  .topbar #live { grid-area: 2 / 3; }
+  .topbar #session { grid-area: 3 / 1 / 4 / 4; }
+}

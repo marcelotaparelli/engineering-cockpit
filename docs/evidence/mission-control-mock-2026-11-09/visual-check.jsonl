@@ -1,0 +1,34 @@
+{"check":"1_start_screen_is_mission_control","result":"PASS"}
+{"check":"1_no_threads_or_history_request","result":"PASS","detail":"/api/auth/login /api/auth/session /api/dashboard /api/events /api/mission-control"}
+{"check":"6_no_polling_and_no_refresh_on_deltas","result":"PASS","detail":"3 → 3"}
+{"check":"2_alpha_objective","result":"PASS"}
+{"check":"2_alpha_now_is_the_reported_command","result":"PASS"}
+{"check":"2_beta_objective_and_running","result":"PASS"}
+{"check":"2_delta_completed_with_result","result":"PASS"}
+{"check":"2_delta_vm_stopped_but_run_completed","result":"PASS"}
+{"check":"2_distinct_vm_agent_run_lines","result":"PASS","detail":"3 VMs ligadas2 agentes ativos2 execuções em andamentoÚltimas 24 h: 1 concluída · 0 falharam · 0 interrompidas · 1 não confirmada"}
+{"check":"4_unknown_reached","result":"PASS"}
+{"check":"4_unknown_never_said_to_have_ended","result":"PASS"}
+{"check":"4_unknown_shown_with_reconcile","result":"PASS"}
+{"check":"4_unknown_has_no_now_line","result":"PASS"}
+{"check":"4_nothing_resent","result":"PASS"}
+{"check":"2_still_no_threads_or_history_request","result":"PASS"}
+{"check":"3_approval_in_strip","result":"PASS"}
+{"check":"3_inbox_column_hidden_on_desktop","result":"PASS"}
+{"check":"3_run_continues_after_decision","result":"PASS"}
+{"check":"3_decision_with_expected_version","result":"PASS","detail":"{\"decision\":\"approve\",\"expected_version\":1}"}
+{"check":"3_alpha_completed_card","result":"PASS"}
+{"check":"5_revoke_accepted","result":"PASS","detail":"{\"project\":\"gamma\",\"action\":\"revoke\",\"changed\":true,\"authorized\":false,\"grant\":null}"}
+{"check":"5_gamma_card_gone","result":"PASS"}
+{"check":"5_outside_access_listed","result":"PASS"}
+{"check":"6_no_session_activity_header","result":"PASS","detail":"0"}
+{"check":"7_cpu_memory_marked_unavailable","result":"PASS"}
+{"check":"7_counters_since_restart","result":"PASS"}
+{"check":"7_tokens_not_invented","result":"PASS"}
+{"check":"drill_in_opens_session","result":"PASS"}
+{"check":"inbox_list_back_in_column","result":"PASS"}
+{"check":"back_to_mission_control","result":"PASS"}
+{"check":"8_mobile_order_attention_projects_health","result":"PASS","detail":"-40.90625,217.9375,1605.625"}
+{"check":"8_mobile_no_horizontal_overflow","result":"PASS"}
+{"check":"console_clean","result":"PASS"}
+{"overall":"PASS","checks":33,"screenshots":"docs/evidence/mission-control-mock-2026-11-09"}

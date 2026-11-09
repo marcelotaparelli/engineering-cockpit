@@ -5,16 +5,17 @@ import { assertNoSymlinks } from "./paths.ts";
 import { SafeError, safeCode, type Provider, type Snapshot } from "./model.ts";
 import type { EventHub } from "./event-hub.ts";
 import type {
-  ApprovalSummary, ExecutionTarget, HistoryPage, ProtocolIdentity, ProviderAdapter, ProviderApprovalRef, ProviderCapabilities,
+  ActivityItem, ApprovalSummary, ExecutionTarget, HistoryPage, ProtocolIdentity, ProviderAdapter, ProviderApprovalRef, ProviderCapabilities,
   ProviderConnection, ProviderErrorClass, ProviderEvent, ProviderSessionSummary, RunStatus,
 } from "./provider.ts";
 import type { ApprovalRecord, RunRecord, RuntimeStore, SessionRecord } from "./runtime-store.ts";
 import type { OrphanProcess } from "./process-ledger.ts";
 import { activityEntry, approvalEntry, partialMessageEntry, userMessageEntry, type TranscriptEntry } from "./transcript.ts";
+import { applyItem, emptyProgress, objectiveExcerpt, type RunProgress } from "./run-progress.ts";
 
 export interface ExecutionLog {
   event: "run.dispatched" | "run.dispatch_failed" | "run.dispatch_blocked" | "run.finished" | "run.transport_lost" | "approval.decided" | "provider.connected" | "provider.connect_failed" | "run.reconciled" | "transcript.write_failed"
-    | "run.loss_classified" | "run.transition_rejected";
+    | "run.loss_classified" | "run.transition_rejected" | "progress.write_failed";
   run_id?: string;
   outcome?: string;
   error_code?: string;
@@ -80,6 +81,8 @@ interface PartialText { text: string; flushedAt: number; flushedLength: number }
 interface ActiveRun {
   runId: string; session: SessionRecord; live: Live; providerRunId: string | null; buffer: ProviderEvent[]; errorClass?: ProviderErrorClass;
   partials?: Map<string, PartialText>;
+  /** MC-1: the run's progress as last written, and the item ids already counted as completed (never counted twice). */
+  progress?: { state: RunProgress; seen: Set<string> };
   /** Trailing flush of partial text when the stream pauses (tool use, approval, slow model): a kill loses at most one interval. */
   partialTimer?: ReturnType<typeof setTimeout> | undefined;
 }
@@ -296,6 +299,8 @@ export class ExecutionService {
     const result = this.#store.beginRun({
       runId: `run-${randomUUID()}`, sessionId: session.sessionId, idempotencyKey,
       requestDigest, createdAt: this.#iso(), exclusiveProject: session.target.projectId,
+      // MC-1 (P-MC2): the objective is the operator's own prompt, excerpted and redacted, recorded for every provider.
+      objective: objectiveExcerpt(prompt),
     });
     if (result.created) {
       // The operator's message is part of the conversation from the moment the run exists, whatever happens to it.
@@ -632,6 +637,7 @@ export class ExecutionService {
           live.files.set(event.item.id, event.item.files);
         }
         this.#hub.live({ ...base, kind: "item", data: { phase: event.phase, item: event.item } });
+        this.#progress(active, event.item, event.phase);
         if (this.#persistsHistory(live.adapter.provider)) {
           // Started agent messages/reasoning carry no content yet: their deltas or final form are recorded instead.
           const skip = event.phase === "started" && (event.item.kind === "agent_message" || event.item.kind === "reasoning");
@@ -697,6 +703,23 @@ export class ExecutionService {
         this.#log({ event: "run.finished", run_id: active.runId, outcome: event.status });
         return;
       }
+    }
+  }
+
+  /**
+   * MC-1: keeps the run's progress row (what the provider reported doing, counts, last agent message excerpt). A failure here is
+   * logged and never affects the run itself: the Mission Control then shows less, never something wrong.
+   */
+  #progress(active: ActiveRun, item: ActivityItem, phase: "started" | "completed"): void {
+    try {
+      const at = this.#iso();
+      active.progress ??= { state: this.#store.runProgress(active.runId) ?? emptyProgress(active.runId, at), seen: new Set() };
+      const next = applyItem(active.progress.state, item, phase, at, active.progress.seen);
+      if (!next) return;
+      this.#store.saveRunProgress(next);
+      active.progress.state = next;
+    } catch (error) {
+      this.#log({ event: "progress.write_failed", run_id: active.runId, error_code: safeCode(error) });
     }
   }
 

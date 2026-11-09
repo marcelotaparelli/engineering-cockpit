@@ -127,11 +127,11 @@ describe("E4: process ledger", () => {
     const at = new Date().toISOString();
     s.createSession({ sessionId: "ses-1", target: { provider: "claude", projectId: "alpha", vmName: "claude-alpha", vmInstanceId: null, discoveryVersion: at },
       providerSessionId: SESSION, createdAt: at, lastObservedAt: at });
-    s.db.exec("DROP TABLE child_processes; PRAGMA user_version=4;");
+    s.db.exec("DROP TABLE run_progress; DROP TABLE child_processes; PRAGMA user_version=4;");
     s.close();
     const migrated = new RuntimeStore(path);
     try {
-      expect((migrated.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
+      expect((migrated.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(6); // v4 → v5 → v6 (MC-1)
       expect(migrated.getSession("ses-1")).toMatchObject({ providerSessionId: SESSION });
       expect(migrated.childProcesses()).toEqual([]);
     } finally { migrated.close(); }

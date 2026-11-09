@@ -6,9 +6,10 @@ import { SafeError, validProject, vmIdentity } from "./model.ts";
 import { assertNoSymlinks } from "./paths.ts";
 import type { ExecutionTarget, HistoryApproval, HistoryItem, RunStatus } from "./provider.ts";
 import { TRANSCRIPT_KINDS, type TranscriptBody, type TranscriptEntry, type TranscriptKind } from "./transcript.ts";
+import { PROGRESS_KINDS, PROGRESS_LIMITS, type Excerpt, type RunProgress } from "./run-progress.ts";
 
 const APPLICATION_ID = 0x4352544d;
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const RUN_STATUSES: readonly RunStatus[] = ["prepared", "dispatching", "running", "awaiting_approval", "completed", "failed", "interrupted", "unknown"];
 const SCHEMA_V1 = [
   "CREATE TABLE sessions (session_id TEXT PRIMARY KEY, provider TEXT NOT NULL, project_id TEXT NOT NULL, vm_name TEXT NOT NULL, vm_instance_id TEXT, discovery_version TEXT NOT NULL, provider_session_id TEXT NOT NULL, created_at TEXT NOT NULL, last_observed_at TEXT NOT NULL, UNIQUE(provider, project_id, vm_name, provider_session_id))",
@@ -40,7 +41,15 @@ const SCHEMA_V4 = [...SCHEMA_V3, ...SCHEMA_V4_ADDITIONS];
 const SCHEMA_V5_ADDITIONS = [
   "CREATE TABLE child_processes (pid INTEGER NOT NULL CHECK(pid > 1), start_ticks TEXT NOT NULL CHECK(length(start_ticks) BETWEEN 1 AND 20), owner_pid INTEGER NOT NULL CHECK(owner_pid > 0), owner_start_ticks TEXT NOT NULL CHECK(length(owner_start_ticks) BETWEEN 1 AND 20), kind TEXT NOT NULL CHECK(kind IN ('codex_app_server','claude_session','claude_command')), vm_name TEXT NOT NULL, provider_session_id TEXT, created_at TEXT NOT NULL, orphaned_at TEXT, PRIMARY KEY(pid, start_ticks))",
 ];
-const SCHEMA = [...SCHEMA_V4, ...SCHEMA_V5_ADDITIONS];
+const SCHEMA_V5 = [...SCHEMA_V4, ...SCHEMA_V5_ADDITIONS];
+// v6 (MC-1, P-MC2): what the Mission Control shows without opening a conversation — the objective (excerpt of the operator's
+// prompt, every provider), the activity the provider reported (current/last item kind, tool, short hint), counts, touched paths
+// and the excerpt of the last agent message. Sanitized and bounded (run-progress.ts). Additive: a new table, rows untouched.
+const PROGRESS_KIND_SQL = "('agent_message','reasoning','command','file_change','tool','plan','other')";
+const SCHEMA_V6_ADDITIONS = [
+  `CREATE TABLE run_progress (run_id TEXT PRIMARY KEY REFERENCES runs(run_id), objective_excerpt TEXT CHECK(objective_excerpt IS NULL OR length(objective_excerpt) <= 400), objective_truncated INTEGER NOT NULL DEFAULT 0 CHECK(objective_truncated IN (0,1)), current_item_id TEXT CHECK(current_item_id IS NULL OR length(current_item_id) <= 256), current_kind TEXT CHECK(current_kind IS NULL OR current_kind IN ${PROGRESS_KIND_SQL}), current_tool TEXT CHECK(current_tool IS NULL OR length(current_tool) <= 64), current_hint TEXT CHECK(current_hint IS NULL OR length(current_hint) <= 400), current_since TEXT, last_kind TEXT CHECK(last_kind IS NULL OR last_kind IN ${PROGRESS_KIND_SQL}), last_tool TEXT CHECK(last_tool IS NULL OR length(last_tool) <= 64), last_hint TEXT CHECK(last_hint IS NULL OR length(last_hint) <= 400), last_status TEXT CHECK(last_status IS NULL OR last_status IN ('completed','failed','declined')), last_at TEXT, items_completed INTEGER NOT NULL DEFAULT 0 CHECK(items_completed >= 0), commands INTEGER NOT NULL DEFAULT 0 CHECK(commands >= 0), commands_failed INTEGER NOT NULL DEFAULT 0 CHECK(commands_failed >= 0), file_changes INTEGER NOT NULL DEFAULT 0 CHECK(file_changes >= 0), files_json TEXT NOT NULL DEFAULT '[]' CHECK(length(files_json) <= 32768), result_excerpt TEXT CHECK(result_excerpt IS NULL OR length(result_excerpt) <= 400), result_truncated INTEGER NOT NULL DEFAULT 0 CHECK(result_truncated IN (0,1)), updated_at TEXT NOT NULL)`,
+];
+const SCHEMA = [...SCHEMA_V5, ...SCHEMA_V6_ADDITIONS];
 const MIGRATE_V2_TO_V3 = [
   "ALTER TABLE approvals RENAME TO approvals_v2", APPROVALS_V3, "INSERT INTO approvals SELECT * FROM approvals_v2", "DROP TABLE approvals_v2",
   "ALTER TABLE run_metrics RENAME TO run_metrics_v2", RUN_METRICS_V3, "INSERT INTO run_metrics SELECT * FROM run_metrics_v2", "DROP TABLE run_metrics_v2",
@@ -81,6 +90,8 @@ export interface BeginRunInput {
   createdAt: string;
   /** When set, refuse a new run while another Cockpit run of this project is active (one writer per project). */
   exclusiveProject?: string;
+  /** MC-1: excerpt of the operator's prompt (already redacted and bounded), written with the run in the same transaction. */
+  objective?: Excerpt | null;
 }
 
 export interface BeginRunResult { run: RunRecord; created: boolean }
@@ -201,6 +212,35 @@ type RunRow = {
   execution_count: number; created_at: string; started_at: string | null; ended_at: string | null; reason_code: string | null;
 };
 
+interface ProgressRow {
+  run_id: string; objective_excerpt: string | null; objective_truncated: number; current_item_id: string | null; current_kind: string | null;
+  current_tool: string | null; current_hint: string | null; current_since: string | null; last_kind: string | null; last_tool: string | null;
+  last_hint: string | null; last_status: string | null; last_at: string | null; items_completed: number; commands: number; commands_failed: number;
+  file_changes: number; files_json: string; result_excerpt: string | null; result_truncated: number; updated_at: string;
+}
+function mapProgress(row: ProgressRow): RunProgress | null {
+  try {
+    requireId(row.run_id); requireTime(row.updated_at);
+    const kind = (value: string | null) => value === null || (PROGRESS_KINDS as readonly string[]).includes(value);
+    if (!kind(row.current_kind) || !kind(row.last_kind)) return null;
+    if (row.current_since !== null) requireTime(row.current_since);
+    if (row.last_at !== null) requireTime(row.last_at);
+    const files = JSON.parse(row.files_json) as unknown;
+    if (!Array.isArray(files) || files.some(file => typeof file !== "string")) return null;
+    return {
+      runId: row.run_id,
+      objective: row.objective_excerpt === null ? null : { text: row.objective_excerpt, truncated: row.objective_truncated === 1 },
+      current: row.current_kind === null || row.current_item_id === null || row.current_since === null ? null
+        : { itemId: row.current_item_id, kind: row.current_kind as NonNullable<RunProgress["current"]>["kind"], tool: row.current_tool, hint: row.current_hint, since: row.current_since },
+      last: row.last_kind === null || row.last_at === null ? null
+        : { kind: row.last_kind as NonNullable<RunProgress["last"]>["kind"], tool: row.last_tool, hint: row.last_hint,
+          status: row.last_status as NonNullable<RunProgress["last"]>["status"], at: row.last_at },
+      itemsCompleted: row.items_completed, commands: row.commands, commandsFailed: row.commands_failed, fileChanges: row.file_changes,
+      files: files as string[], result: row.result_excerpt === null ? null : { text: row.result_excerpt, truncated: row.result_truncated === 1 },
+      updatedAt: row.updated_at,
+    };
+  } catch { return null; }
+}
 function mapRun(row: RunRow): RunRecord {
   try {
     requireId(row.run_id); requireId(row.session_id);
@@ -344,6 +384,15 @@ export class RuntimeStore {
           // Exact v4 schema only: additive (one new table), existing rows untouched, one transaction.
           this.db.transaction(() => {
             for (const sql of SCHEMA_V5_ADDITIONS) this.db.exec(sql);
+            this.db.exec("PRAGMA user_version=5;");
+          })();
+        }
+        const afterV4 = this.db.query("PRAGMA user_version").get() as { user_version: number };
+        if (afterV4.user_version === 5 && matches(SCHEMA_V5)) {
+          // Exact v5 schema only (MC-1): additive (one new table), existing rows untouched, one transaction. Runs created before
+          // this migration simply have no progress row: the Mission Control says "objective not recorded", never guesses one.
+          this.db.transaction(() => {
+            for (const sql of SCHEMA_V6_ADDITIONS) this.db.exec(sql);
             this.db.exec(`PRAGMA user_version=${SCHEMA_VERSION};`);
           })();
         }
@@ -403,6 +452,11 @@ export class RuntimeStore {
       if (input.exclusiveProject !== undefined && this.activeRunForProject(input.exclusiveProject)) throw new SafeError("project_busy");
       this.db.prepare("INSERT INTO runs VALUES (?, ?, ?, NULL, ?, ?, 'prepared', 1, 1, ?, NULL, NULL, NULL)")
         .run(input.runId, input.sessionId, operation, hash, input.requestDigest, input.createdAt);
+      if (input.objective !== undefined) {
+        const objective = input.objective && input.objective.text.length <= PROGRESS_LIMITS.objective ? input.objective : null;
+        this.db.prepare("INSERT INTO run_progress(run_id, objective_excerpt, objective_truncated, updated_at) VALUES (?, ?, ?, ?)")
+          .run(input.runId, objective?.text ?? null, objective?.truncated ? 1 : 0, input.createdAt);
+      }
       this.#insertJournal({ eventId: `${input.runId}:1`, runId: input.runId, type: "run.prepared", occurredAt: input.createdAt, payload: { status: "prepared" } });
       return { run: this.#requireRun(input.runId), created: true };
     })();
@@ -515,6 +569,52 @@ export class RuntimeStore {
     if (statuses.length === 0 || statuses.some(status => !RUN_STATUSES.includes(status))) throw new SafeError("invalid_run_status");
     const marks = statuses.map(() => "?").join(",");
     return (this.db.prepare(`SELECT * FROM runs WHERE status IN (${marks}) ORDER BY created_at`).all(...statuses) as RunRow[]).map(mapRun);
+  }
+
+  /** MC-1: the progress row of a run, or null (none recorded, or a row that fails validation: never shown half-trusted). */
+  runProgress(runId: string): RunProgress | null {
+    if (!validId(runId)) return null;
+    const row = this.db.prepare("SELECT * FROM run_progress WHERE run_id=?").get(runId) as ProgressRow | null;
+    return row ? mapProgress(row) : null;
+  }
+
+  /** MC-1: writes the whole progress row (created if absent: runs begun before v6 get one from their first item). */
+  saveRunProgress(progress: RunProgress): void {
+    requireId(progress.runId); requireTime(progress.updatedAt);
+    const files = JSON.stringify(progress.files.slice(0, PROGRESS_LIMITS.files));
+    this.db.prepare(`INSERT INTO run_progress(run_id, objective_excerpt, objective_truncated, current_item_id, current_kind, current_tool, current_hint, current_since,
+        last_kind, last_tool, last_hint, last_status, last_at, items_completed, commands, commands_failed, file_changes, files_json, result_excerpt, result_truncated, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(run_id) DO UPDATE SET current_item_id=excluded.current_item_id, current_kind=excluded.current_kind, current_tool=excluded.current_tool,
+        current_hint=excluded.current_hint, current_since=excluded.current_since, last_kind=excluded.last_kind, last_tool=excluded.last_tool,
+        last_hint=excluded.last_hint, last_status=excluded.last_status, last_at=excluded.last_at, items_completed=excluded.items_completed,
+        commands=excluded.commands, commands_failed=excluded.commands_failed, file_changes=excluded.file_changes, files_json=excluded.files_json,
+        result_excerpt=excluded.result_excerpt, result_truncated=excluded.result_truncated, updated_at=excluded.updated_at`)
+      .run(progress.runId, progress.objective?.text ?? null, progress.objective?.truncated ? 1 : 0, progress.current?.itemId.slice(0, 256) ?? null,
+        progress.current?.kind ?? null, progress.current?.tool ?? null, progress.current?.hint ?? null, progress.current?.since ?? null,
+        progress.last?.kind ?? null, progress.last?.tool ?? null, progress.last?.hint ?? null, progress.last?.status ?? null, progress.last?.at ?? null,
+        progress.itemsCompleted, progress.commands, progress.commandsFailed, progress.fileChanges, files, progress.result?.text ?? null,
+        progress.result?.truncated ? 1 : 0, progress.updatedAt);
+  }
+
+  /**
+   * MC-1: how many runs of these projects are active now, and how many ENDED since `since` per terminal status (unknown runs
+   * are counted by creation time: they have no end). Counts only.
+   */
+  runCounts(projects: readonly string[], since: string): { active: number; completed: number; failed: number; interrupted: number; unknown: number } {
+    requireTime(since);
+    const result = { active: 0, completed: 0, failed: 0, interrupted: 0, unknown: 0 };
+    const valid = projects.filter(validProject);
+    if (!valid.length) return result;
+    const marks = valid.map(() => "?").join(",");
+    const rows = this.db.prepare(`SELECT r.status AS status, COUNT(*) AS n FROM runs r JOIN sessions s ON s.session_id=r.session_id
+      WHERE s.project_id IN (${marks}) AND (r.status IN ('prepared','dispatching','running','awaiting_approval') OR COALESCE(r.ended_at, r.created_at) >= ?)
+      GROUP BY r.status`).all(...valid, since) as { status: RunStatus; n: number }[];
+    for (const row of rows) {
+      if (ACTIVE_RUN_STATUSES.includes(row.status)) result.active += row.n;
+      else if (row.status === "completed" || row.status === "failed" || row.status === "interrupted" || row.status === "unknown") result[row.status] += row.n;
+    }
+    return result;
   }
 
   activeRunForProject(projectId: string): RunRecord | null {
@@ -756,6 +856,8 @@ export class RuntimeStore {
     const cutoff = new Date(Date.parse(now) - this.#transcriptLimits.retentionDays * 86_400_000).toISOString();
     this.db.transaction(() => {
       this.db.prepare("DELETE FROM transcript_items WHERE updated_at < ?").run(cutoff);
+      // MC-1: excerpts follow the same retention as the transcript (runs themselves are kept).
+      this.db.prepare("DELETE FROM run_progress WHERE updated_at < ?").run(cutoff);
       this.#capTranscript();
     })();
   }

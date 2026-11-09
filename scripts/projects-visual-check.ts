@@ -65,8 +65,11 @@ try {
   await cdp("Page.navigate", { url: base + "/" });
   await until(visible("#login"));
   await js(`document.getElementById('credential').value = ${JSON.stringify(token)}; document.getElementById('login').requestSubmit(); true`);
+  // MC-1 (P-MC1): the start screen is now the Mission Control; "Projetos" opens the picker, which is unchanged.
+  const startIsMission = await until(visible("#mission")) && !(await js<boolean>(visible("#empty")));
+  await js(`document.getElementById('projects-open').click(); true`);
   await until(`document.querySelectorAll('#catalog .catalog-item').length === 3`);
-  check("1. após o login, a tela inicial é o seletor de projetos", await js<boolean>(visible("#empty")) && !(await js<boolean>(visible("#session-view"))));
+  check("1. após o login, a tela inicial é o Mission Control e \"Projetos\" abre o seletor", startIsMission && await js<boolean>(visible("#empty")) && !(await js<boolean>(visible("#session-view"))));
   const order = await js<string>(`[...document.querySelectorAll('#catalog .catalog-item')].map(n => n.dataset.project).join(',')`);
   check("1. projetos descobertos listados, autorizado primeiro", order === "demo,lab,vault", `${order} / ${await text("document.getElementById('catalog-notice')")} / ${consoleErrors.join(" | ")}`);
   check("1. demo autorizado pela configuração", (await text(card("demo"))).includes("Autorizado · configuração"));

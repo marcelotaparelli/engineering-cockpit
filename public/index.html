@@ -3,7 +3,7 @@
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Engineering Cockpit</title>
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#010b14">
 <link rel="icon" type="image/png" href="/brand/favicon.png"><link rel="apple-touch-icon" href="/brand/app-icon-180.png">
-<link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/mission.css"><script src="/app.js" defer></script><script src="/mission.js" defer></script></head>
 <body>
 <header class="topbar">
   <div class="brand">
@@ -14,6 +14,7 @@
   <span id="live" class="badge conn" role="status" aria-live="polite" hidden>offline</span>
   <span id="session" class="badge conn warn" role="status" aria-live="polite" hidden></span>
   <span class="spacer"></span>
+  <button id="mission-open" type="button" class="ghost" hidden title="Visão geral: o que cada agente está fazendo">Mission Control</button>
   <button id="projects-open" type="button" class="ghost" hidden title="Escolher projeto e agente">Projetos</button>
   <button id="refresh" type="button" class="ghost" hidden title="Atualizar agora">Atualizar</button>
   <button id="logout" type="button" class="ghost" hidden>Sair</button>
@@ -54,6 +55,27 @@
   </aside>
 
   <section id="workspace" class="pane pane-session" aria-labelledby="workspace-title">
+    <div id="mission" class="mission" hidden>
+      <div class="mission-head">
+        <h2 id="mission-title">Mission Control</h2>
+        <div id="mission-summary" class="mission-summary" role="status" aria-live="polite"></div>
+        <p id="mission-status" class="muted small"></p>
+      </div>
+      <section class="mission-attention" aria-labelledby="mission-attention-title">
+        <h3 id="mission-attention-title" class="mc-section">Precisa de você <span id="mission-attention-count" class="count">0</span></h3>
+        <div id="mission-attention-slot"></div>
+      </section>
+      <section aria-labelledby="mission-projects-title">
+        <h3 id="mission-projects-title" class="mc-section">Projetos em trabalho</h3>
+        <ul id="mission-projects" class="catalog-list mission-projects" aria-label="Projetos em trabalho"></ul>
+        <details id="mission-idle" class="mission-idle" hidden><summary id="mission-idle-title"></summary><ul id="mission-idle-list" class="catalog-list mission-projects"></ul></details>
+      </section>
+      <section aria-labelledby="mission-health-title">
+        <h3 id="mission-health-title" class="mc-section">Saúde do sistema</h3>
+        <div id="mission-health" class="mission-health"></div>
+        <p id="mission-health-since" class="muted small"></p>
+      </section>
+    </div>
     <div id="empty" class="catalog">
       <div class="catalog-head">
         <h2 id="workspace-title">Projetos</h2>
@@ -110,6 +132,7 @@
       <p class="muted small">Aprovações e bloqueios de todos os projetos.</p>
     </div>
     <ul id="attention" class="inbox"></ul>
+    <p id="attention-moved" class="muted small" hidden>As pendências estão na tela Mission Control, logo no topo.</p>
   </aside>
 </div>
 </body></html>

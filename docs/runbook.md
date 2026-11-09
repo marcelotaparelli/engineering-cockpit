@@ -61,6 +61,7 @@ O pin é proposital (decisão D7): cada versão só entra depois que o formato d
 ## Voltar atrás (rollback)
 
 - O E4 migra o banco de runtime para o **schema v5**, e o código anterior ao E4 recusa esse banco. Antes de iniciar uma versão que migra o schema, guarde uma cópia de `data/` com o Cockpit parado. Para voltar, pare o Cockpit, restaure a cópia e faça checkout do commit anterior.
+- O MC-1 (Mission Control) migra o banco de runtime para o **schema v6** (tabela nova `run_progress`, aditiva), e código anterior recusa v6. Vale o mesmo procedimento: cópia de `data/` com o Cockpit parado antes da primeira partida; para voltar, restaure a cópia e faça checkout do commit anterior.
 - A identidade visual v1.1 não altera o banco nem a API. Reverter só a UI não exige restaurar `data/`.
 
 ## Verificações locais (sem VM, sem quota)

@@ -1,5 +1,6 @@
 import { SafeError, safeCode, vmIdentity, type Snapshot } from "./model.ts";
 import type { Discovery } from "./discovery.ts";
+import { buildMissionControl } from "./mission-control.ts";
 import { LocalSecurity, type LocalPrincipal } from "./local-security.ts";
 import type { RuntimeStore, RunRecord, SessionRecord } from "./runtime-store.ts";
 import type { ExecutionService } from "./execution.ts";
@@ -36,6 +37,9 @@ for (const [path, file, type] of [
   ["/", "index.html", "text/html; charset=utf-8"],
   ["/app.js", "app.js", "text/javascript; charset=utf-8"],
   ["/style.css", "style.css", "text/css; charset=utf-8"],
+  // MC-1: the Mission Control start screen ships as its own script and stylesheet (same origin, same CSP).
+  ["/mission.js", "mission.js", "text/javascript; charset=utf-8"],
+  ["/mission.css", "mission.css", "text/css; charset=utf-8"],
 ] as const) {
   assets[path] = { body: await Bun.file(new URL(`../public/${file}`, import.meta.url)).text(), type };
 }
@@ -48,7 +52,7 @@ for (const name of BRAND_IMAGES) {
 
 const ID = "([A-Za-z0-9][A-Za-z0-9._:-]{0,127})";
 type RouteName =
-  | "/" | "/app.js" | "/style.css" | "/brand/:image" | "/api/health" | "/api/auth/login" | "/api/auth/logout" | "/api/auth/session"
+  | "/" | "/app.js" | "/style.css" | "/mission.js" | "/mission.css" | "/api/mission-control" | "/brand/:image" | "/api/health" | "/api/auth/login" | "/api/auth/logout" | "/api/auth/session"
   | "/api/vms" | "/api/projects" | "/api/vms/:id" | "/api/projects/:id" | "/api/catalog" | "/api/projects/:id/grant" | "/api/projects/:id/revoke" | "/api/vms/:id/threads" | "/api/dashboard" | "/api/events"
   | "/api/sessions" | "/api/sessions/:id" | "/api/sessions/:id/history" | "/api/sessions/:id/runs"
   | "/api/runs/:id" | "/api/runs/:id/interrupt" | "/api/runs/:id/reconcile" | "/api/approvals" | "/api/approvals/:id/decision";
@@ -56,6 +60,8 @@ const ROUTES: ReadonlyArray<{ name: RouteName; method: "GET" | "POST"; pattern: 
   { name: "/", method: "GET", pattern: /^\/$/ },
   { name: "/app.js", method: "GET", pattern: /^\/app\.js$/ },
   { name: "/style.css", method: "GET", pattern: /^\/style\.css$/ },
+  { name: "/mission.js", method: "GET", pattern: /^\/mission\.js$/ },
+  { name: "/mission.css", method: "GET", pattern: /^\/mission\.css$/ },
   { name: "/brand/:image", method: "GET", pattern: new RegExp(`^/brand/(${BRAND_IMAGES.join("|")})\\.png$`) },
   { name: "/api/health", method: "GET", pattern: /^\/api\/health$/ },
   { name: "/api/auth/login", method: "POST", pattern: /^\/api\/auth\/login$/ },
@@ -70,6 +76,7 @@ const ROUTES: ReadonlyArray<{ name: RouteName; method: "GET" | "POST"; pattern: 
   { name: "/api/projects/:id/grant", method: "POST", pattern: /^\/api\/projects\/([a-z0-9][a-z0-9_-]{0,62})\/grant$/ },
   { name: "/api/projects/:id/revoke", method: "POST", pattern: /^\/api\/projects\/([a-z0-9][a-z0-9_-]{0,62})\/revoke$/ },
   { name: "/api/dashboard", method: "GET", pattern: /^\/api\/dashboard$/ },
+  { name: "/api/mission-control", method: "GET", pattern: /^\/api\/mission-control$/ },
   { name: "/api/events", method: "GET", pattern: /^\/api\/events$/ },
   { name: "/api/sessions", method: "POST", pattern: /^\/api\/sessions$/ },
   { name: "/api/sessions/:id", method: "GET", pattern: new RegExp(`^/api/sessions/${ID}$`) },
@@ -88,6 +95,7 @@ const securityHeaders = {
   "Referrer-Policy": "no-referrer",
   "Cache-Control": "no-store",
 };
+for (const route of ["/mission.js", "/mission.css"] as const) staticRoutes.add(route); // MC-1 assets, public like app.js
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9_-]{16,128}$/;
 
 async function readJson(request: Request, maxBytes: number): Promise<Record<string, unknown>> {
@@ -421,6 +429,14 @@ export function startServer(options: ServerOptions): Bun.Server<undefined> {
           let discoveryError: string | null = null;
           try { snapshot = await (options.discovery.cached?.() ?? options.discovery.refresh()); } catch (error) { discoveryError = safeCode(error); }
           return json(buildDashboard({ store, execution: options.execution, principal, security: options.security, snapshot, discoveryError, source: options.source, ignored: options.discovery.ignored ?? null }));
+        }
+        if (route === "/api/mission-control") {
+          // MC-1: read-only aggregate (RuntimeStore + discovery display cache + in-memory counters). Never contacts a provider.
+          const store = requireRuntime();
+          let snapshot: Snapshot | null = null;
+          let discoveryError: string | null = null;
+          try { snapshot = await (options.discovery.cached?.() ?? options.discovery.refresh()); } catch (error) { discoveryError = safeCode(error); }
+          return json(buildMissionControl({ store, execution: options.execution, principal, security: options.security, snapshot, discoveryError, source: options.source, ignored: options.discovery.ignored ?? null }));
         }
 
         let snapshot;
