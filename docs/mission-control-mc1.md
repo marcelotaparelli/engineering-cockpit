@@ -128,6 +128,13 @@ Notas do revisor sem defeito:
 - o tile "Processos órfãos" diz "nenhum vivo" também quando o ledger não tem identidade, que é o comportamento herdado do dashboard;
 - o resultado tem 240 caracteres (o plano dizia 160), e não há coalescência (§3).
 
-## 10. Verificações finais
+## 10. Verificações finais (commit `6d06e01`, executadas nesta VM Debian, só simulação)
 
-Registradas no relatório de entrega com o SHA final: suíte completa, `f1-accept hermetic`, `mission-control-visual-check`, árvore mesclada com `feat/vm-manager`.
+| Verificação | Resultado |
+| --- | --- |
+| `./scripts/cockpit f1-accept hermetic` | **PASS**: typecheck limpo; suíte **521/521**; drill E4 PASS; `visual-check` 23/23; `brand-visual-check` 23/23; `f1-visual-check` 12/12; `f1-browser-acceptance` 52/52; `artifact --check` PASS |
+| `scripts/mission-control-visual-check.ts` (Chromium) | **33/33 PASS**; capturas em `docs/evidence/mission-control-mock-2026-11-09/` |
+| `scripts/projects-visual-check.ts` (Chromium) | PASS (21 checagens) |
+| Árvore mesclada `feat/vm-manager` + `feat/mission-control-1` (`git merge-tree` + `git archive`, manifesto regenerado) | typecheck limpo, **571/571** |
+
+Nada foi executado no Arch. Nenhuma VM, nenhum `msb`, nenhum prompt real; o serviço da 8787 não foi tocado.
