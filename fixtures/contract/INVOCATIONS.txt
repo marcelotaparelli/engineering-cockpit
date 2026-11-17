@@ -1,0 +1,13 @@
+codex --version -> exit=0 timedOut=false
+codex --help -> exit=0 timedOut=false
+claude --version -> exit=0 timedOut=false
+claude --help -> exit=0 timedOut=false
+codex app-server --help -> exit=0 timedOut=false
+codex exec --help -> exit=0 timedOut=false
+codex login --help -> exit=0 timedOut=false
+claude auth --help -> exit=0 timedOut=false
+codex app-server generate-json-schema --help -> exit=0 timedOut=false
+codex app-server generate-ts --help -> exit=0 timedOut=false
+claude auth status --help -> exit=0 timedOut=false
+codex app-server generate-json-schema --out {OUT} -> exit=0 timedOut=false
+codex app-server generate-json-schema --out {OUT} --experimental -> exit=0 timedOut=false
