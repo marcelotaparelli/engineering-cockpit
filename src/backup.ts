@@ -185,7 +185,7 @@ function copyDatabase(source: string, destination: string): void {
   try {
     db = new Database(source, { readonly: true, strict: true });
     db.exec("PRAGMA busy_timeout=5000");
-    db.run("VACUUM INTO ?", [destination]); // never `prepare()` without `finalize()`: it would keep the source open after `close()`
+    db.run("VACUUM INTO ?", [destination]); // a statement never finalized would keep the source open after `close()`
   } catch (error) {
     if (isHotJournal(error)) throw refuse("source_hot_journal");
     if (isNotDatabase(error)) throw refuse("integrity_check_failed");

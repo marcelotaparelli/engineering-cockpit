@@ -1,6 +1,6 @@
 # DATA-01b — handoff
 
-**Estado:** pronto para revisão (R3: revisão Opus + rodada adversarial + delta, conforme o brief).
+**Estado:** pronto para delta da revisão (correções A1-A9 feitas; revisão R3 aprovou com correções).
 
 ## O que foi feito
 - `src/backup.ts` (novo): `backup`, `verifyBackup`, `restore`, `BackupError` (SafeError com `detail`, `partial_left`, `staging_left`, `pre_restore`). Sem nenhum padrão de remoção. Nenhum arquivo existente de `src/` foi alterado.
@@ -9,7 +9,7 @@
 - `docs/runbook.md`: seção nova no fim. `docs/evidence/backup-ensaio-2026-11-17.md`: ensaio.
 
 ## Comandos e resultado
-- `bun --no-env-file test tests/backup`: 39 pass, 0 fail (5 arquivos de teste dos casos). Typecheck: limpo.
+- `bun --no-env-file test tests/backup`: ver resposta final (rodada de correções). Gate `--task` abaixo é da versão original (999d73b); não foi repetido (ordem do coordenador).
 - `scripts/gate.sh --task` (uma vez, commit 999d73b): PASS (exit 0): typecheck, suite, e4-drill, visual-check, brand-visual-check, f1-visual-check, f1-browser-acceptance PASS; `artifact` IGNORED(FAIL) (modo task). 282 s. Zumbis (`ps -eo stat | grep -c '^Z'`): antes 1749, depois 1829 (+80); ratio 0,447 de `pid_max`. MemAvailable início 2910, mínimo 2226, fim 2993 MiB.
 - Zumbis antes e depois dos testes de backup: 1749 e 1749 (todo filho é recolhido).
 
@@ -24,7 +24,16 @@
 8. Relatórios: `partial_left` só em `BackupReport`, `staging_left` só em `RestoreReport`; `VerifyReport` sem eles. Recusa carrega os campos extras `detail`, `partial_left`, `staging_left`, `pre_restore` (só caminhos e nomes). Qualquer erro não-SafeError (inclusive do hook) vira `internal_error` com esses campos.
 9. Caminho: aceito se absoluto e sem `..`; é normalizado com `resolve` (barra final e `.` aceitos). Ordem dos `files` do manifesto não é exigida na leitura.
 10. `stamp` tem resolução de 1 s: dois backups no mesmo segundo -> `destination_exists`.
-11. Bun mantém o descritor aberto após `Database.close()` se houver statements em cache; por isso os fixtures dos testes são construídos num processo filho curto (senão a sonda da CLI vê o processo de teste como Cockpit vivo).
+11. Mecanismo do Bun (corrigido na revisão): `prepare()` sem `finalize()` mantém a conexão (e o descritor) aberta mesmo depois de `Database.close()`; `query()` é liberada pelo `close()`. Era o `VACUUM INTO` da própria ferramenta (A1, corrigido com `db.run`) e os `prepare()` dos stores reais; por isso os fixtures dos testes são construídos num processo filho curto.
+
+## Rodada de correções (A1-A9) e teste que cobre
+- A1 `VACUUM INTO` via `db.run`; sem `prepare()` em `src/backup.ts`: `backup.test` "A1: after backup() returns..." (falhava antes da correção, passa depois) e "caso 12 (backup side, A1)" com hook em `backup:partial_created`.
+- A2 runbook com `mv -T`, conferência do destino e `runtime_dir_appeared`; evidência corrigida: `backup-cli.test` casos 30 usam `mv -T` reais (`Bun.spawn`), inclusive `mv -T` sobre `runtime-host` existente que falha.
+- A3 sonda/cerca em todo banco presente: `backup.test` "A3" e `backup-restore.test` "A3" (processo segurando só `grants.sqlite`).
+- A4/A7/A8 (texto): Emenda 1 no fim do ADR. A5 `backup.test` "caso 6 (A5)" agora restaura. A6 `backup-restore.test` dois testes "A6".
+- A8 código: `durability_unconfirmed` + CLI sai 1. Teste: `backup.test`/`backup-restore.test` "A8" com hook que lança depois do rename/troca. NÃO injetei falha real de `fsync` e o código de saída 1 da CLI neste caso não tem teste (só leitura de código).
+- Acréscimo meu, fora da lista: `restore` verifica o staging uma segunda vez logo antes da troca (necessário para o teste A6 de staging adulterado, pois o hook `restore:staged` roda depois da primeira verificação).
+- A9: chave `restored` (e `source_counts_before_backup`) no JSON do ensaio.
 
 ## Não verificado
 - Nada foi executado sobre dados do operador (regra). Tempo de cópia em bancos reais; `cross_device` e disco cheio (sem teste, conforme ADR §9); modo vivo (adiado). Resultado do gate vale para o commit 999d73b; este handoff é commit posterior, só docs.
