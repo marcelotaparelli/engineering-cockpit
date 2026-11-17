@@ -6,3 +6,4 @@
 2026-11-17T15:14:23Z load1=0.21 mem_avail_mb=3034 claude_rss_mb=446 bun_rss_mb=83 evento=leva-1-entregue agentes=4(INT-02a,PROV-05,rev-FND-04,rev-OPS-01) disco_livre_mb=522
 2026-11-17T15:24:41Z load1=0.57 mem_avail_mb=2839 claude_rss_mb=471 bun_rss_mb=110 evento=leva-2 agentes=6(rev-OPS-01,rev-FND-04,PROV-05-fix,FND-01-delta,ORCH-01a) disco_livre_mb=430 tmp_livre_mb=261
 2026-11-17T15:40:51Z load1=0.51 mem_avail_mb=2952 claude_rss_mb=392 bun_rss_mb=69 evento=int-ok-008 agentes=1(OPS-01-fix) disco_livre_mb=415
+2026-11-17T15:48:24Z load1=0.40 mem_avail_mb=2847 zumbis=926 pid_max=4096 disco_livre_mb=354 evento=pid-max-descoberto agentes=3(OPS-01-fix,FND-03,FND-04b)
