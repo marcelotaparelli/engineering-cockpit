@@ -1,8 +1,9 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { assertNoSymlinks } from "../src/paths.ts";
 import { GrantStore } from "../src/grant-store.ts";
 import { RuntimeStore } from "../src/runtime-store.ts";
 import { emptyProgress } from "../src/run-progress.ts";
@@ -15,31 +16,64 @@ export const CLI = join(REPO, "scripts", "backup.ts");
 const AT = "2026-11-17T10:00:00.000Z";
 const AUDIT = { actor: "ui_user:0123456789abcdef", requestId: "req-1", at: AT };
 
-/**
- * Guard of every data or destination directory a test uses: it must be under the machine's temporary directory, outside any Git
- * tree, outside this checkout and `/workspace`, and never a `data` directory of a checkout. Called by every function that creates
- * one, and by `runCli` for every path it hands to the CLI. Throws with a clear message.
- */
-export function guardTestPath(path: string): void {
-  const resolved = resolve(path);
-  const within = (child: string, base: string) => child === base || child.startsWith(base === "/" ? "/" : `${base}/`);
-  if (within(resolved, "/workspace")) throw new Error(`test path ${resolved} is under /workspace`);
-  if (within(resolved, REPO)) throw new Error(`test path ${resolved} is inside this checkout`);
-  if (!within(resolved, resolve(tmpdir()))) throw new Error(`test path ${resolved} is not under the temporary directory ${tmpdir()}`);
-  for (let current = resolved; ; current = resolve(current, "..")) {
-    if (existsSync(join(current, ".git"))) throw new Error(`test path ${resolved} is inside a Git tree (${current}): the backup tests need one outside any`);
-    if (current.endsWith("/data") && existsSync(join(resolve(current, ".."), "scripts", "cockpit"))) throw new Error(`test path ${resolved} is the data directory of a checkout`);
-    if (current === "/") break;
+/** The real path of `path`, or of its nearest existing ancestor followed by the missing tail (so a link anywhere cannot hide the target). */
+function realOf(path: string): string {
+  const tail: string[] = [];
+  let current = resolve(path);
+  for (;;) {
+    try { return join(realpathSync(current), ...tail.reverse()); }
+    catch {
+      tail.push(basename(current));
+      const parent = dirname(current);
+      if (parent === current) return current;
+      current = parent;
+    }
   }
 }
 
-/** A fresh temporary root, outside any Git tree (the tests fail loudly if the machine's temp dir is inside one). */
-export function makeRoot(): string {
-  const root = mkdtempSync(join(tmpdir(), "ck-backup-"));
+/**
+ * Guard of every directory a test creates, writes or removes. Runs BEFORE anything is created: the path must be under the real
+ * temporary directory, with no symbolic link in any component of the path or of the temporary directory, outside any Git tree
+ * (`.git` directory or file in any ancestor of the real path), outside `/workspace` and this checkout, and never the `data`
+ * directory of a checkout. Throws with a clear message.
+ */
+export function guardTestPath(path: string): void {
+  const given = resolve(path);
+  const within = (child: string, base: string) => child === base || child.startsWith(base === "/" ? "/" : `${base}/`);
+  assertNoSymlinks(resolve(tmpdir())); // a link anywhere in the temporary directory's own path
+  assertNoSymlinks(given);
+  const real = realOf(given);
+  const realTmp = realOf(tmpdir());
+  if (within(real, "/workspace") || within(given, "/workspace")) throw new Error(`test path ${real} is under /workspace`);
+  if (within(real, realOf(REPO))) throw new Error(`test path ${real} is inside this checkout`);
+  if (!within(real, realTmp)) throw new Error(`test path ${real} is not under the temporary directory ${realTmp}`);
+  for (const base of [realTmp, real]) {
+    for (let current = base; ; current = resolve(current, "..")) {
+      if (existsSync(join(current, ".git"))) throw new Error(`test path ${real} is inside a Git tree (${current}): the backup tests need one outside any`);
+      if (basename(current) === "data" && existsSync(join(resolve(current, ".."), "scripts", "cockpit"))) throw new Error(`test path ${real} is the data directory of a checkout`);
+      if (current === "/") break;
+    }
+  }
+}
+
+/** The only way to get a temporary root: validates the temporary directory first, creates only then. */
+export function safeTmpRoot(): string {
+  guardTestPath(join(tmpdir(), "ck-backup-probe"));
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "ck-backup-"));
   guardTestPath(root);
   return root;
 }
-export function dropRoot(root: string): void { rmSync(root, { recursive: true, force: true }); }
+export function makeRoot(): string { return safeTmpRoot(); }
+/** Every removal of the tests goes through here: the path is guarded first. */
+export function removeInTest(path: string, options: { recursive?: boolean } = {}): void {
+  guardTestPath(path);
+  rmSync(path, { recursive: options.recursive ?? false, force: true });
+}
+export function dropRoot(root: string): void {
+  guardTestPath(root);
+  if (!basename(root).startsWith("ck-backup-") || realOf(dirname(root)) !== realOf(tmpdir())) throw new Error(`refusing to remove ${root}: not a root made by safeTmpRoot`);
+  rmSync(root, { recursive: true, force: true });
+}
 
 export interface Built { root: string; dataDir: string; runtimeDir: string; key: Buffer | null; runningRun: string }
 export interface BuildOptions { mode?: Mode; grants?: boolean; key?: boolean; pendingApproval?: boolean }

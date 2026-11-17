@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { backup, restore, verifyBackup } from "../src/backup.ts";
-import { buildData, codeOf, dropRoot, makeDest, makeRoot, sha256, snapshotDir, type Built } from "./backup-support.ts";
+import { buildData, codeOf, dropRoot, removeInTest, makeDest, makeRoot, sha256, snapshotDir, type Built } from "./backup-support.ts";
 
 /** ADR-0010 s9, cases 13-19: a damaged or tampered backup is refused by `verify` AND by `restore`, and `restore` leaves `<dataDir>` untouched. */
 let root: string;
@@ -97,13 +97,13 @@ describe("backup verification (ADR-0010 s9, cases 13-19)", () => {
     writeFileSync(extra, "x", { mode: 0o600 });
     chmodSync(extra, 0o600);
     bothRefuse(["manifest_mismatch"]);
-    rmSync(extra);
-    rmSync(join(dir, "grants.sqlite"));
+    removeInTest(extra);
+    removeInTest(join(dir, "grants.sqlite"));
     bothRefuse(["manifest_mismatch"]);
   });
 
   test("caso 18: a .partial-* directory, or one without manifest.json -> backup_incomplete", () => {
-    rmSync(manifestPath());
+    removeInTest(manifestPath());
     bothRefuse(["backup_incomplete"]);
     writeFileSync(manifestPath(), "{}", { mode: 0o600 });
     const partial = join(root, "dest", ".partial-cockpit-backup-host-20261117T000000Z");

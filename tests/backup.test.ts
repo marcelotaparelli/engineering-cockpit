@@ -1,11 +1,11 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { backup, restore, verifyBackup } from "../src/backup.ts";
 import { procDatabaseHolders } from "../src/runtime-store.ts";
 import {
-  BACKUP_MODULE, buildData, codeOf, counts, dropRoot, holdOpen, leaveHotJournal, makeDest, makeRoot, sha256, snapshotDir, spawnReady, STORE_MODULE, thrown,
+  BACKUP_MODULE, buildData, codeOf, removeInTest, counts, dropRoot, holdOpen, leaveHotJournal, makeDest, makeRoot, sha256, snapshotDir, spawnReady, STORE_MODULE, thrown,
   TRY_RUNTIME_STORE, type Built,
 } from "./backup-support.ts";
 
@@ -193,13 +193,13 @@ describe("backup (ADR-0010 s9)", () => {
     writeFileSync(join(built.runtimeDir, "junk.txt"), "x", { mode: 0o600 });
     const unknown = thrown(run);
     expect([unknown.code, unknown.detail]).toEqual(["unknown_entry", "junk.txt"]);
-    rmSync(join(built.runtimeDir, "junk.txt"));
+    removeInTest(join(built.runtimeDir, "junk.txt"));
 
     const registry = join(built.dataDir, "auth-profiles-host");
     mkdirSync(registry, { mode: 0o700 });
     writeFileSync(join(registry, "registry.sqlite"), "", { mode: 0o600 });
     expect(codeOf(run)).toBe("uncovered_database");
-    rmSync(join(registry, "registry.sqlite"));
+    removeInTest(join(registry, "registry.sqlite"));
 
     for (const [name, id] of [["vm-audit.sqlite", 0x43564d41], ["autopilot.sqlite", 0x4341504c]] as const) {
       const db = new Database(join(built.runtimeDir, name));
@@ -219,7 +219,7 @@ describe("backup (ADR-0010 s9)", () => {
     expect(codeOf(run)).toBe("runtime_dir_unsafe");
     chmodSync(built.runtimeDir, 0o700);
     expect(codeOf(() => backup({ dataDir: built.dataDir, mode: "mock", dest }))).toBe("runtime_dir_unsafe"); // no runtime-mock at all
-    rmSync(join(built.runtimeDir, "runtime.sqlite"));
+    removeInTest(join(built.runtimeDir, "runtime.sqlite"));
     expect(codeOf(run)).toBe("runtime_database_missing");
     expect(readdirSync(dest)).toEqual([]);
   });
