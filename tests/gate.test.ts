@@ -65,6 +65,18 @@ test("counts Chromium zombies from the process table", async () => {
   const r = await run(["--task"], { GATE_TEST_ACCEPT_CMD: fakeAccept(green, 0), GATE_TEST_PROCS: procs });
   expect(r.result.chromium_zombies_end).toBe(2);
 });
+test("reports total zombies and pid_max; warns above 60% without changing the exit code", async () => {
+  const procs = join(base, "procs2"); writeFileSync(procs, "Z a\nZ b\nZ c\nZ d\nZ e\nZ f\nS bun\n");
+  const pm = (n: number) => { const f = join(base, `pm-${seq++}`); writeFileSync(f, `${n}\n`); return f; };
+  const warn = await run(["--task"], { GATE_TEST_ACCEPT_CMD: fakeAccept(green, 0), GATE_TEST_PROCS: procs, GATE_TEST_PIDMAX: pm(10) });
+  expect(warn.code).toBe(0); expect(warn.result.zombies_total_end).toBe(6); expect(warn.result.pid_max).toBe(10);
+  expect(warn.result.zombie_pid_ratio).toBe(0.6 /* 6/10 is exactly 60%: not over */ + 0);
+  expect(warn.text).not.toContain("WARNING");
+  const over = await run(["--task"], { GATE_TEST_ACCEPT_CMD: fakeAccept(green, 0), GATE_TEST_PROCS: procs, GATE_TEST_PIDMAX: pm(9) });
+  expect(over.code).toBe(0); expect(over.text).toContain("WARNING: zombies are over 60%");
+  const bad = await run(["--task"], { GATE_TEST_ACCEPT_CMD: fakeAccept({ ...green, suite: "FAIL" }, 1), GATE_TEST_PROCS: procs, GATE_TEST_PIDMAX: pm(9) });
+  expect(bad.code).toBe(1);
+});
 test("two gates launched together: the second waits for the lock and both finish", async () => {
   const env = { GATE_TEST_ACCEPT_CMD: fakeAccept(green, 0, 2) };
   const first = run(["--task"], env);

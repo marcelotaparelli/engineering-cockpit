@@ -34,6 +34,10 @@ zombies() {
   if [ -n "${GATE_TEST_PROCS:-}" ]; then cat "$GATE_TEST_PROCS"; else ps -eo stat=,comm= ; fi |
     awk '$1 ~ /^Z/ && tolower($2) ~ /chrom/ {n++} END{print n+0}'
 }
+zombies_all() {
+  if [ -n "${GATE_TEST_PROCS:-}" ]; then cat "$GATE_TEST_PROCS"; else ps -eo stat=,comm= ; fi | awk '$1 ~ /^Z/ {n++} END{print n+0}'
+}
+pid_max() { cat "${GATE_TEST_PIDMAX:-/proc/sys/kernel/pid_max}" 2>/dev/null || echo 0; }
 now() { date +%s; }
 
 [ -n "$OUT" ] || OUT="$ROOT/.cache/gate/$MODE-$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -80,6 +84,9 @@ T3=$(now)
 m=$(mem_mb); cur=$(cat "$MINFILE"); if [ "$m" -ge 0 ] && { [ "$cur" -lt 0 ] || [ "$m" -lt "$cur" ]; }; then echo "$m" > "$MINFILE"; fi
 cleanup; trap - INT TERM
 MEM_MIN=$(cat "$MINFILE"); MEM_END=$(mem_mb); LOAD_END=$(load1); ZOMB=$(zombies)
+ZALL=$(zombies_all); PIDMAX=$(pid_max)
+ZRATIO=$(awk -v z="$ZALL" -v m="$PIDMAX" 'BEGIN{ if (m>0) printf "%.3f", z/m; else print "0" }')
+PIDWARN=false; [ "$PIDMAX" -gt 0 ] && [ $((ZALL * 100)) -gt $((PIDMAX * 60)) ] && PIDWARN=true
 DUR=$((T3 - T2)); TOTAL=$((T3 - T0))
 COMMIT=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)
 if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null)" ]; then DIRTY=true; else DIRTY=false; fi
@@ -134,6 +141,9 @@ cat > "$OUT/gate-result.json" <<EOF2
   "mem_available_mb": { "start": $MEM_START, "min": $MEM_MIN, "end": $MEM_END },
   "load1": { "start": "$LOAD_START", "end": "$LOAD_END" },
   "chromium_zombies_end": $ZOMB,
+  "zombies_total_end": $ZALL,
+  "pid_max": $PIDMAX,
+  "zombie_pid_ratio": $ZRATIO,
   "acceptance_exit": $ACODE,
   "lock": "$LOCK"
 }
@@ -144,7 +154,7 @@ EOF2
   echo "- commit: \`$COMMIT\` (tree dirty: $DIRTY) - $REASON"
   echo "- duration: ${DUR} s (+ ${WAIT} s waiting for the lock)"
   echo "- MemAvailable MB: start $MEM_START, min $MEM_MIN, end $MEM_END"
-  echo "- load1: start $LOAD_START, end $LOAD_END; Chromium zombies at end: $ZOMB"
+  echo "- load1: start $LOAD_START, end $LOAD_END; Chromium zombies at end: $ZOMB; all zombies: $ZALL of pid_max $PIDMAX (ratio $ZRATIO)"
 } > "$OUT/gate-result.md"
 rm -f "$MINFILE" "$MINFILE.tmp"
 
@@ -156,6 +166,8 @@ echo "result:   $RESULT (exit $CODE) - $REASON"
 echo "duration: ${DUR} s run + ${WAIT} s lock wait = ${TOTAL} s"
 echo "memory:   MemAvailable MB start=$MEM_START min=$MEM_MIN end=$MEM_END"
 echo "load1:    start=$LOAD_START end=$LOAD_END   chromium zombies: $ZOMB"
+echo "zombies:  total=$ZALL pid_max=$PIDMAX ratio=$ZRATIO"
+[ "$PIDWARN" = true ] && echo "WARNING: zombies are over 60% of pid_max ($ZALL/$PIDMAX); the process table is nearly full (read-only warning, exit code unchanged)"
 echo "commit:   $COMMIT (tree dirty: $DIRTY)"
 echo "files:    $OUT/gate-result.json  $OUT/report.md"
 exit "$CODE"
