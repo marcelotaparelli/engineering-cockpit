@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { backup } from "../src/backup.ts";
+import { GrantStore } from "../src/grant-store.ts";
+import { RuntimeStore } from "../src/runtime-store.ts";
 import {
-  buildData, counts, dropRoot, dumpDatabase, integrity, makeDest, makeRoot, mvT, REPO, runCli, runInline, snapshotDir, STORE_MODULE, type Built, type Ran,
+  buildData, counts, dropRoot, guardTestPath, dumpDatabase, integrity, makeDest, makeRoot, mvT, runbookMove, REPO, runCli, runInline, snapshotDir, STORE_MODULE, type Built, type Ran,
 } from "./backup-support.ts";
 
 /** ADR-0010 s9: the CLI as a real subprocess — cases 1, 5, 26, 27, 30, 31 — and the round trip (ensaio). */
@@ -180,7 +183,7 @@ describe("CLI and the round trip (ADR-0010 s9)", () => {
     const again = await runCli(["restore", "--from", from, "--data-dir", source.dataDir, "--mode", "host"]);
     expect([again.code, oneJsonLine(again).code]).toEqual([1, "restore_leftover"]);
     // runbook, row 1: put the leftover out of the way, then restore works
-    expect(await mvT(join(source.dataDir, stagingA[0]!), join(source.dataDir, `leftover-${stagingA[0]!.slice(1)}`))).toBe(0);
+    expect(await runbookMove(join(source.dataDir, stagingA[0]!), join(source.dataDir, `leftover-${stagingA[0]!.slice(1)}`))).toBe("moved");
     expect(snapshotDir(source.runtimeDir)).toEqual(original);
 
     // after `moved_aside`, before the second rename: no runtime-<mode>; the data are in .pre-restore and in the staging
@@ -200,9 +203,9 @@ describe("CLI and the round trip (ADR-0010 s9)", () => {
     expect([empty.code, empty.out.trim()]).toEqual([0, "started"]);
     expect(snapshotDir(join(source.dataDir, pre[0]!))).toEqual(original);
     // runbook, row 2 (go back): move the empty runtime aside, put the previous one back, move the staging out of the way
-    expect(await mvT(source.runtimeDir, join(source.dataDir, "runtime-host.empty"))).toBe(0);
-    expect(await mvT(join(source.dataDir, pre[0]!), source.runtimeDir)).toBe(0);
-    expect(await mvT(join(source.dataDir, stagingB[0]!), join(source.dataDir, `leftover-second-${stagingB[0]!.slice(1)}`))).toBe(0);
+    expect(await runbookMove(source.runtimeDir, join(source.dataDir, "runtime-host.empty"))).toBe("moved");
+    expect(await runbookMove(join(source.dataDir, pre[0]!), source.runtimeDir)).toBe("moved");
+    expect(await runbookMove(join(source.dataDir, stagingB[0]!), join(source.dataDir, `leftover-second-${stagingB[0]!.slice(1)}`))).toBe("moved");
     expect(snapshotDir(source.runtimeDir)).toEqual(original);
     const redo = await runCli(["restore", "--from", from, "--data-dir", source.dataDir, "--mode", "host"]);
     expect([redo.code, oneJsonLine(redo).event]).toEqual([0, "restore.done"]);
@@ -221,15 +224,133 @@ describe("CLI and the round trip (ADR-0010 s9)", () => {
     const started0 = await runInline(`const { RuntimeStore } = require(process.env.STORE_MODULE); new RuntimeStore(process.env.DB_PATH).close(); console.log("started")`,
       { STORE_MODULE, DB_PATH: join(source.runtimeDir, "runtime.sqlite") });
     expect(started0.out.trim()).toBe("started");
-    expect(await mvT(join(source.dataDir, staging[0]!), source.runtimeDir)).not.toBe(0);
+    expect(await runbookMove(join(source.dataDir, staging[0]!), source.runtimeDir)).toBe("stopped_destination_exists"); // stops at `test ! -e`
     expect(existsSync(join(source.dataDir, staging[0]!, "runtime.sqlite"))).toBe(true);
-    expect(await mvT(source.runtimeDir, join(source.dataDir, "runtime-host.vazio"))).toBe(0);
-    expect(await mvT(join(source.dataDir, staging[0]!), source.runtimeDir)).toBe(0);
+    // destination exists AND is empty: still stops at the `test` (mv -T alone would have replaced it)
+    const emptyDestination = join(source.dataDir, "runtime-host.vazio");
+    mkdirSync(emptyDestination);
+    expect(await runbookMove(join(source.dataDir, staging[0]!), emptyDestination)).toBe("stopped_destination_exists");
+    expect(readdirSync(emptyDestination)).toEqual([]);
+    expect(existsSync(join(source.dataDir, staging[0]!, "runtime.sqlite"))).toBe(true);
+    expect(await runbookMove(source.runtimeDir, join(source.dataDir, "runtime-host.vazio2"))).toBe("moved");
+    expect(await runbookMove(join(source.dataDir, staging[0]!), source.runtimeDir)).toBe("moved");
     expect(dumpDatabase(join(source.runtimeDir, "runtime.sqlite"))).toEqual(dumpDatabase(join(from, "runtime.sqlite")));
     expect(snapshotDir(join(source.dataDir, pre[0]!))).toEqual(original);
     const started = await runInline(`const { RuntimeStore } = require(process.env.STORE_MODULE); new RuntimeStore(process.env.DB_PATH).close(); console.log("started")`,
       { STORE_MODULE, DB_PATH: join(source.runtimeDir, "runtime.sqlite") });
     expect([started.code, started.out.trim()]).toEqual([0, "started"]);
+  });
+
+  test("runbook: what mv -T does with an existing destination — empty directory replaced, non-empty directory refused, file refused", async () => {
+    const make = (name: string) => { const dir = join(root, name); mkdirSync(dir); writeFileSync(join(dir, "payload"), "data"); return dir; };
+    const empty = join(root, "dest-empty"); mkdirSync(empty);
+    expect(await mvT(make("a"), empty)).toBe(0);
+    expect(readFileSync(join(empty, "payload"), "utf8")).toBe("data");
+    const full = make("dest-full");
+    const b = make("b");
+    expect(await mvT(b, full)).not.toBe(0);
+    expect([existsSync(join(b, "payload")), readFileSync(join(full, "payload"), "utf8")]).toEqual([true, "data"]);
+    const file = join(root, "dest-file"); writeFileSync(file, "precious");
+    const c = make("c");
+    expect(await mvT(c, file)).not.toBe(0);
+    expect([existsSync(join(c, "payload")), readFileSync(file, "utf8")]).toEqual([true, "precious"]);
+  });
+
+  test("ponto 3: a change applied whose flush fails reports applied/durability_unconfirmed/note and exits 1 (backup and restore, through main())", async () => {
+    const { main } = await import("../scripts/backup.ts");
+    const failAfter = (step: string) => ({ hook: (name: string) => { if (name === step) throw new Error("flush failed"); } });
+    const made = main(["backup", "--data-dir", source.dataDir, "--mode", "host", "--dest", dest], failAfter("backup:renamed"));
+    const done = JSON.parse(made.line) as Record<string, unknown>;
+    expect(made.code).toBe(1);
+    expect([done.event, done.durability_unconfirmed, done.applied]).toEqual(["backup.done", true, true]);
+    expect(done.note).toBe("the change is in place; durability was not confirmed; do not retry, verify");
+    expect(done.partial_left).toBeNull();
+    expect(main(["verify", "--from", done.path as string]).code).toBe(0);
+
+    const fresh = join(root, "fresh");
+    mkdirSync(fresh, { mode: 0o700 });
+    const restored = main(["restore", "--from", done.path as string, "--data-dir", fresh, "--mode", "host"], failAfter("restore:swapped"));
+    const body = JSON.parse(restored.line) as Record<string, unknown>;
+    expect(restored.code).toBe(1);
+    expect([body.event, body.durability_unconfirmed, body.applied, body.note]).toEqual(["restore.done", true, true, done.note]);
+    expect(existsSync(join(fresh, "runtime-host", "runtime.sqlite"))).toBe(true);
+
+    // control: without the failure the same call exits 0 and carries none of the three fields; usage and refusals keep their codes
+    const clean = main(["backup", "--data-dir", source.dataDir, "--mode", "host", "--dest", dest], { now: () => new Date(Date.now() + 3_600_000) });
+    expect(clean.code).toBe(0);
+    expect(Object.keys(JSON.parse(clean.line))).not.toContain("applied");
+    expect(main([]).code).toBe(2);
+    expect(main(["verify", "--from", join(root, "nothing")]).code).toBe(1);
+  });
+
+  test("ponto 4 — escopo da restauração: every table identical row by row, digest.key byte for byte, and the restored state behaves as the start rules say", async () => {
+    const full = buildData(join(root, "scope"), { pendingApproval: true });
+    const runtimeTables = ["approvals", "child_processes", "journal", "run_metrics", "run_progress", "runs", "sessions", "transcript_items"];
+    const grantTables = ["grant_audit", "grants"];
+    const original = dumpDatabase(join(full.runtimeDir, "runtime.sqlite"));
+    for (const table of runtimeTables) expect([table, original[table]!.length > 0]).toEqual([table, true]); // the fixture really covers every table
+    expect(new Set((original.runs ?? []).map(row => (JSON.parse(row) as { status: string }).status))).toEqual(new Set(["completed", "failed", "running"]));
+    expect(Object.keys(original).sort()).toEqual(runtimeTables);
+    expect(Object.keys(dumpDatabase(join(full.runtimeDir, "grants.sqlite"))).sort()).toEqual(grantTables);
+
+    const made = await runCli(["backup", "--data-dir", full.dataDir, "--mode", "host", "--dest", dest]);
+    expect(made.code).toBe(0);
+    const fresh = join(root, "scope-restored");
+    mkdirSync(fresh, { mode: 0o700 });
+    const back = await runCli(["restore", "--from", made.json!.path as string, "--data-dir", fresh, "--mode", "host"]);
+    expect(back.code).toBe(0);
+    const restoredDir = join(fresh, "runtime-host");
+    expect(readdirSync(restoredDir).sort()).toEqual(["digest.key", "grants.sqlite", "runtime.sqlite"]);
+    expect(dumpDatabase(join(restoredDir, "runtime.sqlite"))).toEqual(original);
+    expect(dumpDatabase(join(restoredDir, "grants.sqlite"))).toEqual(dumpDatabase(join(full.runtimeDir, "grants.sqlite")));
+    expect(readFileSync(join(restoredDir, "digest.key")).equals(full.key!)).toBe(true);
+
+    // operational state when the real stores reopen the restored data
+    const store = new RuntimeStore(join(restoredDir, "runtime.sqlite"));
+    try {
+      expect(store.getRun("r3")?.status).toBe("unknown"); // the run in flight is never resumed or resent
+      expect([store.getRun("r1")?.status, store.getRun("r2")?.status]).toEqual(["completed", "failed"]);
+      expect(store.getApproval("a2")).toMatchObject({ status: "expired", reasonCode: "process_restarted" }); // pending approvals follow the start rule
+      expect(store.getApproval("a1")).toMatchObject({ status: "approved" });
+      expect(store.pendingApprovals()).toEqual([]);
+      const again = store.beginRun({ runId: "r-again", sessionId: "s1", idempotencyKey: "key-1", requestDigest: createHash("sha256").update("digest-1").digest("hex"), createdAt: "2026-11-17T12:00:00.000Z" });
+      expect(again.created).toBe(false); // the restored idempotency record answers; nothing is executed a second time
+      expect(again.run.runId).toBe("r1");
+      expect(store.runsWithStatus(["prepared", "dispatching", "running", "awaiting_approval"])).toEqual([]);
+      expect(store.listRuns("s1").length + store.listRuns("s2").length).toBe(3);
+    } finally { store.close(); }
+    const grants = new GrantStore(join(restoredDir, "grants.sqlite"));
+    try { expect([grants.list().map(row => row.project), grants.audit().length]).toEqual([["beta"], 3]); } finally { grants.close(); }
+  });
+
+  test("ponto 5 — no test reaches a real database: COCKPIT_DATA_DIR/COCKPIT_MODE pointing at a bait are ignored; the bait stays byte for byte equal", async () => {
+    const bait = buildData(join(root, "bait"));
+    const baitState = () => ({ files: snapshotDir(bait.runtimeDir), entries: readdirSync(bait.dataDir).sort(), runtime: readdirSync(bait.runtimeDir).sort() });
+    const before = baitState();
+    const env = { COCKPIT_DATA_DIR: bait.dataDir, COCKPIT_MODE: "host" };
+    const none = await runCli(["backup", "--mode", "host", "--dest", dest], env);
+    expect([none.code, oneJsonLine(none).code]).toEqual([2, "usage_invalid"]);
+    expect(readdirSync(dest)).toEqual([]);
+    const noMode = await runCli(["restore", "--from", dest, "--data-dir", bait.dataDir], env);
+    expect([noMode.code, oneJsonLine(noMode).code]).toEqual([2, "usage_invalid"]);
+    expect(baitState()).toEqual(before);
+    const other = buildData(join(root, "other"));
+    const explicit = await runCli(["backup", "--data-dir", other.dataDir, "--mode", "host", "--dest", dest], env);
+    expect(explicit.code).toBe(0);
+    expect((explicit.json!.path as string).startsWith(dest)).toBe(true);
+    const target = join(root, "target");
+    mkdirSync(target, { mode: 0o700 });
+    expect((await runCli(["restore", "--from", explicit.json!.path as string, "--data-dir", target, "--mode", "host"], env)).code).toBe(0);
+    expect(baitState()).toEqual(before);
+    // the guard of the fixtures refuses paths that are not under the test's own temporary directory
+    expect(() => guardTestPath("/workspace/data")).toThrow();
+    expect(() => guardTestPath(join(REPO, "data"))).toThrow();
+    expect(() => guardTestPath("/var/lib/data")).toThrow();
+    expect(() => guardTestPath(root)).not.toThrow();
+    mkdirSync(join(root, "checkout", ".git"), { recursive: true });
+    expect(() => guardTestPath(join(root, "checkout", "data"))).toThrow();
+    expect(() => buildData(join(REPO, "tmp-never"))).toThrow();
+    expect(() => makeDest("/workspace", "never")).toThrow();
   });
 
   test("caso 31: SIGKILL during backup (at backup:copied:runtime.sqlite) -> only .partial-* in <dest>, source intact, verify refuses with backup_incomplete", async () => {
