@@ -22,7 +22,11 @@
 | 4 | PASS | 255 s | 0 s | 2182 MB | 0,24 / 0,34 | 1095 / 1247 |
 | 5 | PASS | 255 s | 0 s | 2184 MB | 0,34 / 0,48 | 1144 / 1314 |
 
-`pid_max` 4096; razão final 0,321; sem aviso de 60 %. Cada gate deixa cerca de 65 a 70 zumbis (Chromium) [M]: em torno de 16 execuções até o aviso, cerca de 29 até lotar a tabela [I].
+As cinco execuções acima são do script ANTES da revisão (`b38385b`). `pid_max` 4096; razão final 0,321; sem aviso de 60 %. Cada gate deixa cerca de 65 a 70 zumbis (Chromium) [M]: em torno de 16 execuções até o aviso, cerca de 29 até lotar a tabela [I].
+
+## Correções da revisão (commit `5f31f1e`)
+Sete achados corrigidos, cada um com teste em `tests/gate.test.ts` (16 pass / 0 fail, typecheck limpo): trava herdada pelo aceite e amostrador que morre com o pai (teste 1, SIGKILL); TERM/INT encerram o grupo do aceite e gravam NOT_VERIFIED (2); `GATE_TEST_*` registrados, `--integration` recusado sem `GATE_TEST_ALLOW_INTEGRATION=1`, resumo diz TEST (3); opções repetidas ou sem valor dão 2 (4); `--out` reaproveitado recusado e, em `--task`, saída 1 exige passo `artifact` não verde (5); leituras ilegíveis com padrão -1, `mem_readable`, caminho escapado (6); resumo separa arquivos do gate e relatório do aceite (7).
+Uma execução real após a revisão: `docs/evidence/gate-2026-11-17/task-6-after-review/`, PASS, 277 s, espera 0 s, min 2112 MB, carga 0,37/0,63, zumbis Chromium/total 1276/1569 (razão 0,383).
 
 ## Não verificado
 - `--integration` verde com os arquivos novos: fica com o coordenador, no ensaio de merge com o manifesto regenerado.
