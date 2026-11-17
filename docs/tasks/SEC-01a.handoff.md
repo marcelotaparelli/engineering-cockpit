@@ -30,6 +30,11 @@ ADR-0011 com as sete decisões do brief, cada uma apontando para `arquivo:linha`
 - **Lista de arquivos de SEC-01b** precisa incluir `scripts/service.ts`, `src/f1-systemd-smoke.ts` e testes (`tests/f1-service*.test.ts`, `tests/support/fake-systemd.ts`, `tests/f1-systemd-smoke.test.ts`).
 - Exposição residual: a cópia antiga de `data/` segue na árvore montada nas VMs até decisão do operador (§11 item 7).
 
+## Delta da revisão do coordenador
+- F1: passo 7 e E2 exigem destino inexistente (senão param); volta do passo 7 só remove `$STATE` se ele for exatamente a cópia (manifesto + contagem) e só antes do passo 10, senão renomeia; "Segunda tentativa depois de uma volta" descrita (renomear `.pre-<data>`, nunca apagar). §8: sem teste novo (cópia é comando do operador, exercitada no ensaio).
+- F2: nenhum passo executa código de `$REPO`: estado por `systemctl show` (passo 1), posse dos dados por `find /proc/[0-9]*/fd -lname` (passo 5, [V] nesta VM), backup pelo release; release preparado antes (passos 2–4). Risco residual só em V3, declarado.
+- F3: ensaio em modo `host` (único que abre os bancos copiados, `src/config.ts:51-52,58`); partida não lança nem mata nada (`src/process-ledger.ts:75-90`, `kill` só em filhos próprios); envio impossível por `PATH` vazio (`$R/sem-msb`), conferido em E5 antes de tudo; resolução de `argv[0]` pelo `PATH` é [I].
+
 ## Próxima ação
 Coordenador revisa; operador aprova §11; respostas de HUM-01 substituem H2–H4/H7 no roteiro; só então SEC-01b.
 

@@ -100,38 +100,46 @@ O `doctor` passa a avaliar **a instalação que o systemd carrega** (raiz lida d
 
 Feito pelo operador no host, **com o serviço real parado** e sem tocá-lo. Outra porta (ex.: 8797), dados copiados, unit transitória. Variáveis como em §6.
 
+**O que a instância de ensaio pode fazer contra VMs e processos reais (F3)** [V por leitura]:
+- **Modo `host`** (`COCKPIT_MODE=host`, `src/config.ts:28-30`), porque só ele abre os bancos copiados: os nomes dependem do modo (`cockpit-host.sqlite`, `runtime-host/`, `src/config.ts:51-52,58`); o modo `mock` abriria outros arquivos e usaria `fixtures/projects` (`src/config.ts:50`), sem ensaiar nada dos dados reais. Por isso o modo mock não foi adotado.
+- **Na partida nada é lançado:** `processes.recover()` (`src/index.ts:69` → `src/process-ledger.ts:75-90`) só lê `/proc/<pid>` das linhas do registro copiado e grava no banco **copiado** (`releaseChild`, `markChildOrphaned`); não mata nada. Os únicos `kill` do código de serviço são sobre filhos que o próprio processo lançou (`src/adapter.ts:48`, `src/claude-process.ts:77,108,139`, `src/msb-transport.ts:367`). A descoberta (`msb list`) é sob demanda da página (`src/discovery.ts:30`, `src/adapter.ts:18`), não na partida. Um órfão vivo do Cockpit antigo é só marcado no banco copiado e bloqueia envios **na cópia**.
+- **Envio impossível por mecanismo, não por disciplina:** o código só alcança VM lançando `msb` **pelo nome** (§D4: `src/adapter.ts:4`, `src/msb-transport.ts:43`, `src/claude-protocol.ts:44`; filhos herdam o `PATH` do serviço, `src/msb-transport.ts:46-52`). O ensaio roda com `PATH` = um diretório vazio próprio (`$R/sem-msb`): `msb list` e `msb exec` falham ao lançar (`msb_spawn_failed`) e nenhuma VM é tocada. Não se usa `/usr/bin:/bin` porque o `msb` pode estar lá [H4]. O Bun não precisa de `PATH` (ExecStart absoluto) e o serviço não lança outro executável [V por `grep spawn` em `src/`].
+- **Limite declarado:** que o `Bun.spawn` resolve `argv[0]` só pelo `PATH` do ambiente é [I]; por isso E5 **confere** o efeito (journal com `msb_spawn_failed` ao abrir a página e nenhum processo `msb` no cgroup da unit de ensaio) antes de qualquer outra verificação.
+
+**`$R` tem de ser novo:** E2 para se `$R` já existir. Um ensaio anterior é preservado com `mv $R $R.pre-<data>` (renomear, nunca apagar). `$R` só contém cópias e o que o ensaio gerou; nunca é a única cópia de nada.
+
 | # | Passo | Volta |
 | --- | --- | --- |
-| E1 | Preparar Bun, espelho e release como §6 passos 4–6 (são aditivos e servem à migração real) | §6, voltas 4–6 |
-| E2 | `R=~/.local/state/engineering-cockpit-ensaio; C=$R/xdg/engineering-cockpit; install -d -m 700 $R/data $C`; copiar dados com §6 passo 7 trocando `$STATE` por `$R/data` | `rm -r $R` |
+| E1 | Preparar Bun, espelho e release como §6 passos 2–4 (são aditivos e servem à migração real) | §6, voltas 2–4 |
+| E2 | `R=~/.local/state/engineering-cockpit-ensaio; C=$R/xdg/engineering-cockpit; test ! -e $R && install -d -m 700 $R $C $R/sem-msb` (se existir: **para**; ver acima); copiar dados com §6 passo 7 trocando `$STATE` por `$R/data` | `rm -r $R` (só o que E2 criou: `$R` não existia) |
 | E3 | Token próprio: `(umask 077; head -c32 /dev/urandom \| od -An -tx1 \| tr -d ' \n' > $C/token; echo >> $C/token)`; `$C/cockpit.env` (`0600`) = cópia do atual com `PORT=8797`, `COCKPIT_DATA_DIR=$R/data`, `COCKPIT_LOCAL_TOKEN_FILE=$C/token` | `rm -r $R` |
 | E4 | Instalação em configuração isolada: `XDG_CONFIG_HOME=$R/xdg COCKPIT_DATA_DIR=$R/data $BUN --no-env-file $REL/scripts/service.ts install --release --manifest-sha256 $MAN`; conferir a unit gerada em `$R/xdg/systemd/user` (não carregada pelo systemd) e que `cockpit.env` só mudou em `PATH`/`COCKPIT_DATA_DIR`; `doctor` com o mesmo `XDG_CONFIG_HOME` (esperado: `unit_loaded` WARN, o resto PASS) | `rm -r $R/xdg/systemd` |
-| E5 | Execução sob systemd: `systemd-run --user --unit=engineering-cockpit-ensaio -p WorkingDirectory=$REL -p EnvironmentFile=$C/cockpit.env -p UnsetEnvironment=COCKPIT_LOCAL_TOKEN -p UMask=0077 -p NoNewPrivileges=yes -p KillMode=process $BUN --no-env-file $REL/src/index.ts`; abrir `127.0.0.1:8797`; conferir sessões e histórico iguais aos de antes; **nenhum envio** | `systemctl --user stop engineering-cockpit-ensaio` |
-| E6 | Volta ensaiada: parar a unit transitória; reconferir o manifesto de `$REPO/data` (§6 passo 7) — tem de ser idêntico ao de antes do ensaio | — |
+| E5 | Ambiente sem `msb`: `sed 's\|^PATH=.*\|PATH='"$R"'/sem-msb\|' $C/cockpit.env > $R/ensaio.env` (o `cockpit.env` de E4 tem o diretório do `msb` no `PATH`); `test -z "$(PATH=$R/sem-msb command -v msb)"`. Execução sob systemd: `systemd-run --user --unit=engineering-cockpit-ensaio -p WorkingDirectory=$REL -p EnvironmentFile=$R/ensaio.env -p UnsetEnvironment=COCKPIT_LOCAL_TOKEN -p UMask=0077 -p NoNewPrivileges=yes -p KillMode=process $BUN --no-env-file $REL/src/index.ts`. **Primeiro** conferir o mecanismo: abrir `127.0.0.1:8797`, `journalctl --user -u engineering-cockpit-ensaio` mostra `msb_spawn_failed` e `systemd-cgls --user-unit engineering-cockpit-ensaio` só o processo do Bun; se não, parar a unit e encerrar o ensaio. Depois conferir sessões e histórico iguais aos de antes | `systemctl --user stop engineering-cockpit-ensaio` |
+| E6 | Volta ensaiada: parar a unit transitória; reconferir o manifesto de `$OLDDATA` (§6 passo 7) — tem de ser idêntico ao de antes do ensaio | — |
 
 Relatório do ensaio: saídas de E4–E6, manifesto dos dados antes/depois, hash do Bun, SHA e hash do manifesto do release. Sem esse relatório, HUM-04 não começa.
 
 ## 6. Roteiro de migração (HUM-04) e de volta
 
-**Pré-condições (todas):** P1 HUM-01 arquivada e §10 respondido; P2 SEC-01b e DATA-01b integradas e marca `lote-X` aprovada com par (SHA40, hash do manifesto); P3 backup verificado (DATA-01; formato fora deste ADR); P4 relatório do ensaio (§5); P5 serviço inativo e `doctor` atual com `runtime_database` "livre" ou "ainda não criado" (nenhum processo segura o banco, `src/service.ts:378-382`); P6 janela sem execuções em andamento.
+**Pré-condições (todas):** P1 HUM-01 arquivada e §10 respondido; P2 SEC-01b e DATA-01b integradas e marca `lote-X` aprovada com par (SHA40, hash do manifesto); P3 backup verificado (DATA-01; formato fora deste ADR); P4 relatório do ensaio (§5); P5 serviço inativo e nenhum processo segurando arquivo de `$OLDDATA` — verificado no passo 5 **sem executar código de `$REPO`** (F2); P6 janela sem execuções em andamento.
 
 **Variáveis:** `REPO` = raiz atual (WorkingDirectory de HUM-01 passo 1) [H2]; `OLDDATA` = diretório de dados atual [H3]; `SHA`, `MAN`, `TAG` = aprovados; `BASE=~/.local/share/engineering-cockpit`; `STATE=~/.local/state/engineering-cockpit`; `BUN=$BASE/runtime/bun-1.4.4/bun`; `REL=$BASE/releases/$SHA`; `SAVE=~/.config/engineering-cockpit/pre-release-<data>`. Todos os comandos em `bash` com `umask 077` e `set -o pipefail`.
 
-Princípio: **tudo é aditivo até o passo 8**; nada em `$REPO` ou `$OLDDATA` é escrito em nenhum passo.
+Princípio: **tudo é aditivo até o passo 8**; nada em `$REPO` ou `$OLDDATA` é escrito em nenhum passo; **nenhum passo executa código de `$REPO`**. O roteiro existe para parar de executar a partir da árvore compartilhada, então o diagnóstico de antes não usa `$REPO/scripts/cockpit service doctor`: o estado vem do `systemctl` (binário do sistema), a posse dos dados de uma busca em `/proc` com `find`, e o backup do release já verificado. Por isso o release é preparado antes (passos 2–4, aditivos, não exigem parar nada). A única execução de código de `$REPO` que resta é a volta V3, declarada.
 
 | # | Passo | Volta |
 | --- | --- | --- |
-| 1 | `install -d -m 700 $SAVE && cp -a ~/.config/systemd/user/engineering-cockpit.service ~/.config/engineering-cockpit/cockpit.env $SAVE/` (o token **não** é copiado) | `rm -r $SAVE` |
-| 2 | `$REPO/scripts/cockpit service doctor > $SAVE/doctor-antes.txt`; `systemctl --user is-active engineering-cockpit.service` tem de dizer `inactive` (se ativo: `systemctl --user stop engineering-cockpit.service`) | se foi parado: `systemctl --user start engineering-cockpit.service` |
-| 3 | Backup verificado (comando de DATA-01b) | nada a desfazer (aditivo) |
-| 4 | `install -d -m 700 $BASE/runtime/bun-1.4.4 && install -m 500 <bun aprovado> $BUN && $BUN --version` (= `1.4.4`) `&& sha256sum $BUN >> $SAVE/evidencia.txt` | `rm -r $BASE/runtime/bun-1.4.4` |
-| 5 | `test -d $BASE/source.git \|\| git init --bare $BASE/source.git` (umask 077); `git --git-dir=$BASE/source.git fetch file://$REPO refs/tags/$TAG:refs/tags/$TAG`; `test "$(git --git-dir=$BASE/source.git rev-parse "$TAG^{commit}")" = "$SHA"` | `git --git-dir=$BASE/source.git tag -d $TAG` (ou `rm -r $BASE/source.git` se foi criado agora) |
-| 6 | `install -d -m 700 $BASE/releases $REL.tmp && git --git-dir=$BASE/source.git archive --format=tar $SHA \| tar -x -C $REL.tmp && (cd $REL.tmp && sha256sum --check --strict --quiet docs/artifact.sha256) && test "$(sha256sum < $REL.tmp/docs/artifact.sha256 \| cut -d' ' -f1)" = "$MAN" && test ! -e $REL.tmp/bunfig.toml && test -z "$(find $REL.tmp -type l)" && chmod -R u-w,go-rwx $REL.tmp && mv $REL.tmp $REL` | `chmod -R u+w $REL* && rm -r $REL $REL.tmp` |
-| 7 | **Copiar, não mover:** `(cd $OLDDATA && find . -type f -print0 \| sort -z \| xargs -0 sha256sum) > $SAVE/dados.sha256 && install -d -m 700 $STATE && cp -a $OLDDATA/. $STATE/ && (cd $STATE && sha256sum --check --strict --quiet $SAVE/dados.sha256)` — inclui `-wal`/`-shm`, copiados juntos com nenhum processo segurando o banco (P5) | `rm -r $STATE`; reconferir `(cd $OLDDATA && sha256sum --check --strict --quiet $SAVE/dados.sha256)` |
+| 1 | `install -d -m 700 $SAVE && cp -a ~/.config/systemd/user/engineering-cockpit.service ~/.config/engineering-cockpit/cockpit.env $SAVE/ && systemctl --user show engineering-cockpit.service -p ActiveState -p SubState -p MainPID -p UnitFileState -p FragmentPath -p WorkingDirectory > $SAVE/estado-antes.txt` (o token **não** é copiado) | `rm -r $SAVE` |
+| 2 | `install -d -m 700 $BASE/runtime/bun-1.4.4 && install -m 500 <bun aprovado> $BUN && $BUN --version` (= `1.4.4`) `&& sha256sum $BUN >> $SAVE/evidencia.txt` | `rm -r $BASE/runtime/bun-1.4.4` |
+| 3 | `test -d $BASE/source.git \|\| git init --bare $BASE/source.git`; `git --git-dir=$BASE/source.git fetch file://$REPO refs/tags/$TAG:refs/tags/$TAG`; `test "$(git --git-dir=$BASE/source.git rev-parse "$TAG^{commit}")" = "$SHA"` | `git --git-dir=$BASE/source.git tag -d $TAG` (ou `rm -r $BASE/source.git` se foi criado agora) |
+| 4 | `install -d -m 700 $BASE/releases $REL.tmp && git --git-dir=$BASE/source.git archive --format=tar $SHA \| tar -x -C $REL.tmp && (cd $REL.tmp && sha256sum --check --strict --quiet docs/artifact.sha256) && test "$(sha256sum < $REL.tmp/docs/artifact.sha256 \| cut -d' ' -f1)" = "$MAN" && test ! -e $REL.tmp/bunfig.toml && test -z "$(find $REL.tmp -type l)" && chmod -R u-w,go-rwx $REL.tmp && mv $REL.tmp $REL` | `chmod -R u+w $REL* && rm -r $REL $REL.tmp` |
+| 5 | Parar e provar que ninguém segura os dados: se `systemctl --user is-active engineering-cockpit.service` ≠ `inactive`, `systemctl --user stop engineering-cockpit.service`; depois `test -z "$(find /proc/[0-9]*/fd -lname "$OLDDATA/*" 2>/dev/null)"` (mesmo critério de `procDatabaseHolders`, `src/service.ts:378`; cobre os processos do operador, que é quem roda o Cockpit) [V nesta VM: lista um descritor aberto em subdiretório e nada quando não há; no host, controle positivo em E5: o mesmo `find` sobre `$R/data` com a unit de ensaio ativa tem de listar o processo dela] | se foi parado: `systemctl --user start engineering-cockpit.service` |
+| 6 | Backup verificado com o comando de DATA-01b **executado do release** (`$BUN --no-env-file $REL/...`), com `COCKPIT_DATA_DIR=$OLDDATA` explícito (o padrão do release seria `$REL/data`, D3) [depende da interface de DATA-01b] | nada a desfazer (aditivo) |
+| 7 | **Copiar, não mover, para destino novo:** `test ! -e $STATE` — se existir, **para** (ver "Segunda tentativa"). Então `(cd $OLDDATA && find . -type f -print0 \| sort -z \| xargs -0 sha256sum) > $SAVE/dados.sha256 && install -d -m 700 $STATE && cp -a $OLDDATA/. $STATE/ && (cd $STATE && sha256sum --check --strict --quiet $SAVE/dados.sha256)` — inclui `-wal`/`-shm`, copiados juntos com nenhum processo segurando o banco (passo 5) | **Só antes do passo 10** (antes disso `$STATE` contém apenas a cópia): conferir `(cd $STATE && sha256sum --check --strict --quiet $SAVE/dados.sha256) && test "$(find $STATE -type f \| wc -l)" = "$(wc -l < $SAVE/dados.sha256)"` e só então `rm -r $STATE`; se não conferir, `mv $STATE $STATE.pre-<data>`. Depois do passo 10, `$STATE` nunca é removido (V4). Reconferir `(cd $OLDDATA && sha256sum --check --strict --quiet $SAVE/dados.sha256)` |
 | 8 | `COCKPIT_DATA_DIR=$STATE $BUN --no-env-file $REL/scripts/service.ts install --release --manifest-sha256 $MAN` (grava unit e `cockpit.env`; `daemon-reload`) | `cp -a $SAVE/engineering-cockpit.service ~/.config/systemd/user/ && cp -a $SAVE/cockpit.env ~/.config/engineering-cockpit/ && systemctl --user daemon-reload` |
 | 9 | `$BUN --no-env-file $REL/scripts/service.ts doctor \| tee $SAVE/doctor-depois.txt`: tudo PASS, `release_root` com `$SHA`, `data_dir` = `$STATE` | volta 8 |
 | 10 | `$BUN --no-env-file $REL/scripts/service.ts start`; conferir na interface as mesmas sessões e histórico; `doctor`: `runtime_database` "em uso apenas por este serviço" | `systemctl --user stop engineering-cockpit.service` + volta 8 |
-| 11 | Repetir o estado de habilitação anterior (`habilitado:` em `doctor-antes.txt`): `systemctl --user enable engineering-cockpit.service` se estava | `systemctl --user disable engineering-cockpit.service` |
+| 11 | Repetir o estado de habilitação anterior (`UnitFileState` em `estado-antes.txt`): `systemctl --user enable engineering-cockpit.service` se estava | `systemctl --user disable engineering-cockpit.service` |
 | 12 | Conferir que nada mudou na origem: `(cd $OLDDATA && sha256sum --check --strict --quiet $SAVE/dados.sha256)`; arquivar `$SAVE/*.txt` e o relatório | — |
 
 **Volta completa ao layout antigo (a qualquer momento depois do passo 8):**
@@ -140,6 +148,12 @@ Princípio: **tudo é aditivo até o passo 8**; nada em `$REPO` ou `$OLDDATA` é
 - V3 `systemctl --user start engineering-cockpit.service` direto: o `doctor` novo recusa o layout antigo de propósito (D6).
 - V4 Os dados escritos depois da migração ficam em `$STATE`, intactos, e **não** voltam sozinhos para `$OLDDATA`. Para levá-los, o operador faz backup de `$OLDDATA` e copia `$STATE` por cima (cópia, nunca movimento) — decisão do operador na hora (§11, item 6).
 - V5 Ao voltar, a exposição S1 volta. Release, espelho, Bun e `$STATE` ficam no disco para nova tentativa.
+- V3 é o único ponto em que o roteiro volta a executar código de `$REPO`: é a própria definição da volta ao layout antigo, decidida pelo operador.
+
+**Segunda tentativa depois de uma volta:** `$STATE` existe e guarda os dados escritos durante a tentativa anterior (V4); `$OLDDATA` guarda os escritos depois da volta. O passo 7 recusa `$STATE` existente justamente para não sobrescrever dados mais novos com os antigos. O operador:
+1. decide, antes, se os dados de `$STATE` precisam ir para `$OLDDATA` (V4; fundir os dois períodos é fora deste ADR);
+2. preserva a tentativa anterior com `mv $STATE $STATE.pre-<data>` — renomear, **nunca apagar** (mesmo sistema de arquivos, não toca `$OLDDATA`);
+3. recomeça o roteiro do passo 1 com um `SAVE` novo. Os passos 2–4 são idempotentes (Bun, espelho e release já existentes e verificados: só reconferir).
 
 ## 7. O que SEC-01b implementa
 
@@ -163,6 +177,8 @@ Base: `tests/f1-service.test.ts`, `tests/f1-service-process.test.ts`, `tests/sup
 7. **Desenvolvimento intacto:** suíte completa verde; `config()` sem `COCKPIT_DATA_DIR` continua em `<root>/data`; testes do `f1-systemd-smoke` verdes com a nova assinatura de `renderUnit`.
 8. **Variável do Bun:** o nome de `BUN_RUNTIME_TRANSPILER_CACHE_PATH` confirmado no Bun fixado, ou a linha sai.
 
+Fora de §8, por não ser código de SEC-01b: a cópia de dados e suas recusas (§6 passos 5 e 7, §5 E2 e E5) são comandos do operador; são exercitadas no ensaio §5, com saídas no relatório.
+
 Evidência: T. Rótulo **H** só depois de HUM-04.
 
 ## 9. O que não muda
@@ -179,7 +195,7 @@ Fluxo de desenvolvimento; Microsandbox, VMs, launchers e volumes montados; workt
 | H4 | Origem e dono do Bun 1.4.4 e do `msb` do host | passo 2 diz só se o Bun é "do PATH" ou "runtime local do projeto"; **nenhum passo dá o caminho e o `stat`** | se o único Bun 1.4.4 estiver em `$REPO/tools/runtime`, obter um novo da publicação oficial |
 | H5 | `$HOME` não é árvore Git | nenhum passo | `doctor` dá WARN (D5), não bloqueia |
 | H6 | `sha256sum`, `tar`, `git` ≥ 2.20, `find` (coreutils/GNU) no host | trivial no Arch; nenhum passo | ajustar comandos |
-| H7 | Estado de habilitação e linger atuais | HUM-01 passo 2 (`service_state`, `linger`) | passo 11 segue o valor real |
+| H7 | Estado de habilitação e linger atuais | HUM-01 passo 2 (`service_state`, `linger`); no roteiro, `estado-antes.txt` (§6 passo 1) | passo 11 segue o valor real |
 
 ## 11. O que o operador precisa aprovar antes de SEC-01b
 
