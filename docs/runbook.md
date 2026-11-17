@@ -99,7 +99,10 @@ bun --no-env-file scripts/backup.ts verify --from /abs/backups/cockpit-backup-ho
 ### O que a restauração NÃO traz
 - o cache de descoberta `cockpit-<modo>.sqlite` (não entra no backup; o Cockpit o refaz na próxima descoberta);
 - o registro de perfis `auth-profiles-<modo>/registry.sqlite` e `profiles/` (se existir, o backup é recusado com `uncovered_database`);
-- o token de acesso e a configuração `~/.config/engineering-cockpit/cockpit.env`: ficam fora do diretório de dados, a ferramenta não os lê nem copia (o `cockpit.env` está descrito acima; o token não foi conferido no código por esta tarefa).
+- o token de acesso (`<configDir>/token`, `src/service.ts:37`) e a configuração `<configDir>/cockpit.env` (`<configDir>` = `~/.config/engineering-cockpit`, como em "O `install` gera"): ficam fora do diretório de dados, a ferramenta não os lê nem copia.
+
+### Se a restauração falhar no meio (saída `restore.refused` com `applied: "partial"`)
+Quer dizer que o diretório atual **já foi movido** para `pre_restore` (caminho na própria saída), o staging está em `staging_left` e **nada foi perdido**. O campo `note` diz se `runtime-<modo>` não existe agora (o normal) ou se foi criado por outro processo (`runtime_dir_appeared`). O próximo passo é a linha correspondente da tabela de interrupção abaixo (`moved_aside` ou `runtime_dir_appeared`); **não rode `restore` de novo antes** (ele recusaria com `restore_leftover`). Uma recusa sem `applied` significa que nenhum `rename` aconteceu (o que ficou em disco, se algo, está em `partial_left` / `staging_left`).
 
 ### Se aparecer `durability_unconfirmed`
 Um `backup.done` ou `restore.done` com `"durability_unconfirmed": true` e `"applied": true` (saída 1) quer dizer: **a alteração JÁ foi feita**; só a gravação em disco do último passo não foi confirmada. **Não repita a operação.** Rode `bun --no-env-file scripts/backup.ts verify --from <backup>` (ou confira os diretórios com `ls -la`) e depois `sync`. Só então siga.

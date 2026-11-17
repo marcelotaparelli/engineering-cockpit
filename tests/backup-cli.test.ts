@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -327,6 +328,27 @@ describe("CLI and the round trip (ADR-0010 s9)", () => {
     expect(dumpDatabase(join(restoredDir, "runtime.sqlite"))).toEqual(original);
     expect(dumpDatabase(join(restoredDir, "grants.sqlite"))).toEqual(dumpDatabase(join(full.runtimeDir, "grants.sqlite")));
     expect(readFileSync(join(restoredDir, "digest.key")).equals(full.key!)).toBe(true);
+
+    // R3-3: the whole schema survives (tables, indexes, triggers), identity and version too, and the audit triggers still refuse changes
+    const schemaOf = (path: string) => {
+      const db = new Database(path, { readonly: true, strict: true });
+      try {
+        return {
+          master: db.query("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name").all(),
+          user_version: db.query("PRAGMA user_version").get(), application_id: db.query("PRAGMA application_id").get(),
+        };
+      } finally { db.close(); }
+    };
+    for (const name of ["runtime.sqlite", "grants.sqlite"]) expect([name, schemaOf(join(restoredDir, name))]).toEqual([name, schemaOf(join(full.runtimeDir, name))]);
+    const grantSchema = schemaOf(join(restoredDir, "grants.sqlite")).master as { type: string; name: string }[];
+    expect(grantSchema.filter(row => row.type === "trigger").map(row => row.name).sort()).toEqual(["grant_audit_append_only_delete", "grant_audit_append_only_update"]);
+    expect((schemaOf(join(restoredDir, "runtime.sqlite")).master as { type: string }[]).some(row => row.type === "index")).toBe(true);
+    const audit = new Database(join(restoredDir, "grants.sqlite"), { strict: true });
+    try {
+      expect(() => audit.exec("UPDATE grant_audit SET actor = 'ui_user:ffffffffffffffff'")).toThrow(/grant_audit_append_only/);
+      expect(() => audit.exec("DELETE FROM grant_audit")).toThrow(/grant_audit_append_only/);
+    } finally { audit.close(); }
+    expect(dumpDatabase(join(restoredDir, "grants.sqlite"))).toEqual(dumpDatabase(join(full.runtimeDir, "grants.sqlite")));
 
     // operational state when the real stores reopen the restored data
     const store = new RuntimeStore(join(restoredDir, "runtime.sqlite"));
