@@ -53,6 +53,8 @@ export interface Manifest {
 export interface BackupReport {
   path: string; mode: Mode; files: { name: string; bytes: number; user_version: number | null; copy_ms: number | null }[];
   partial_left: string | null;
+  /** The backup was published but the final flush failed: it exists, and may not survive a crash. The CLI exits 1. */
+  durability_unconfirmed?: true;
 }
 export interface VerifyReport {
   path: string; mode: Mode; created_at: string; source_data_dir: string; sqlite_version: string;
@@ -61,6 +63,8 @@ export interface VerifyReport {
 export interface RestoreReport {
   from: string; data_dir: string; mode: Mode; pre_restore: string | null; files: { name: string; user_version: number | null }[];
   staging_left: string | null;
+  /** The swap happened but the final flush failed. The CLI exits 1. */
+  durability_unconfirmed?: true;
 }
 
 /** A refusal or failure: a `SafeError` that also says what was left on disk (names and paths only, never content). */
@@ -181,7 +185,7 @@ function copyDatabase(source: string, destination: string): void {
   try {
     db = new Database(source, { readonly: true, strict: true });
     db.exec("PRAGMA busy_timeout=5000");
-    db.prepare("VACUUM INTO ?").run(destination);
+    db.run("VACUUM INTO ?", [destination]); // never `prepare()` without `finalize()`: it would keep the source open after `close()`
   } catch (error) {
     if (isHotJournal(error)) throw refuse("source_hot_journal");
     if (isNotDatabase(error)) throw refuse("integrity_check_failed");
@@ -346,10 +350,13 @@ function runBackup(o: { dataDir: string; mode: Mode; dest: string }, deps: Backu
   if (!names.includes("runtime.sqlite")) throw refuse("runtime_database_missing");
   const present = ENTRIES.filter(entry => names.includes(entry.name));
 
-  // 4. fence, then probe
-  const runtimePath = join(runtimeDir, "runtime.sqlite");
-  fences.push(openFence(runtimePath));
-  probe(runtimePath, holders);
+  // 4. fence, then probe: every database of the closed list that is present, runtime.sqlite first
+  for (const entry of present) {
+    if (entry.kind !== "sqlite") continue;
+    const guarded = join(runtimeDir, entry.name);
+    fences.push(openFence(guarded));
+    probe(guarded, holders);
+  }
 
   // 5. partial directory
   const stamp = stampOf(now());
@@ -399,12 +406,14 @@ function runBackup(o: { dataDir: string; mode: Mode; dest: string }, deps: Backu
   if (lstatOrNull(finalPath)) throw refuse("destination_exists");
   renameSync(partial, finalPath);
   ctx.partial = null;
-  fsyncPath(dest);
-  hook("backup:renamed");
+  // Past this point the backup exists. A failure of the flush (or of the hook) must not read as "nothing happened".
+  let durabilityUnconfirmed = false;
+  try { fsyncPath(dest); hook("backup:renamed"); } catch { durabilityUnconfirmed = true; }
   return {
     path: finalPath, mode,
     files: files.map(file => ({ name: file.name, bytes: file.bytes, user_version: file.kind === "sqlite" ? file.user_version : null, copy_ms: file.kind === "sqlite" ? file.copy_ms : null })),
     partial_left: null,
+    ...(durabilityUnconfirmed ? { durability_unconfirmed: true as const } : {}),
   };
 }
 
@@ -456,17 +465,19 @@ function runRestore(o: { from: string; dataDir: string; mode: Mode }, deps: Back
 
   // 3. the current runtime directory: owner, mode, fence and probe
   const runtimeDir = join(dataDir, `runtime-${mode}`);
-  const currentPath = join(runtimeDir, "runtime.sqlite");
   const current = lstatOrNull(runtimeDir);
-  let probed = false;
+  const guarded: string[] = []; // every database of the closed list present in the current directory, runtime.sqlite first
   if (current) {
     checkRuntimeDirectory(current);
-    const database = lstatOrNull(currentPath);
-    if (database) {
+    for (const entry of ENTRIES) {
+      if (entry.kind !== "sqlite") continue;
+      const path = join(runtimeDir, entry.name);
+      const database = lstatOrNull(path);
+      if (!database) continue;
       if (!database.isFile()) throw refuse("runtime_dir_unsafe");
-      fences.push(openFence(currentPath));
-      probe(currentPath, holders);
-      probed = true;
+      fences.push(openFence(path));
+      probe(path, holders);
+      guarded.push(path);
     }
   }
 
@@ -492,11 +503,12 @@ function runRestore(o: { from: string; dataDir: string; mode: Mode }, deps: Back
   }
   checkContents(staging, manifest, false); // what is verified is what will be installed
   fsyncPath(staging);
-  fences.push(openFence(join(staging, "runtime.sqlite"))); // the descriptor follows the inode through the rename
+  for (const file of manifest.files) if (file.kind === "sqlite") fences.push(openFence(join(staging, file.name))); // the descriptors follow the inodes through the rename
   hook("restore:staged");
 
-  // 6. probe again, right before the swap
-  if (probed) probe(currentPath, holders);
+  // 6. probe again, right before the swap, and verify the staging once more (what the hook left is what would be installed)
+  for (const path of guarded) probe(path, holders);
+  checkContents(staging, manifest, false);
   if (current && lstatOrNull(preRestore)) throw refuse("pre_restore_exists");
 
   // 7. the swap: the current directory is moved aside, never removed
@@ -517,13 +529,15 @@ function runRestore(o: { from: string; dataDir: string; mode: Mode }, deps: Back
     throw error;
   }
   ctx.staging = null;
-  fsyncPath(dataDir);
-  hook("restore:swapped");
+  // Past this point the swap is done. A failure of the flush (or of the hook) must not read as "nothing happened".
+  let durabilityUnconfirmed = false;
+  try { fsyncPath(dataDir); hook("restore:swapped"); } catch { durabilityUnconfirmed = true; }
 
   // 8. report
   return {
     from, data_dir: dataDir, mode, pre_restore: ctx.preRestore,
     files: manifest.files.map(file => ({ name: file.name, user_version: file.kind === "sqlite" ? file.user_version : null })),
     staging_left: null,
+    ...(durabilityUnconfirmed ? { durability_unconfirmed: true as const } : {}),
   };
 }

@@ -44,14 +44,20 @@ function main(argv: string[]): number {
   const { command, options } = parsed;
   const get = (key: string): string => options.get(key)!;
   try {
+    let unconfirmed = false;
     if (command === "backup") {
-      say({ event: "backup.done", ...backup({ dataDir: get("--data-dir"), mode: get("--mode") as Mode, dest: get("--dest") }) });
+      const report = backup({ dataDir: get("--data-dir"), mode: get("--mode") as Mode, dest: get("--dest") });
+      unconfirmed = report.durability_unconfirmed === true;
+      say({ event: "backup.done", ...report });
     } else if (command === "verify") {
       say({ event: "backup.verified", ...verifyBackup(get("--from")) });
     } else {
-      say({ event: "restore.done", ...restore({ from: get("--from"), dataDir: get("--data-dir"), mode: get("--mode") as Mode }) });
+      const report = restore({ from: get("--from"), dataDir: get("--data-dir"), mode: get("--mode") as Mode });
+      unconfirmed = report.durability_unconfirmed === true;
+      say({ event: "restore.done", ...report });
     }
-    return 0;
+    // The work was done but the final flush failed: the event says so and the exit code is 1, so nobody reads it as "nothing changed".
+    return unconfirmed ? 1 : 0;
   } catch (error) {
     const code = safeCode(error);
     const extra: Record<string, unknown> = {};

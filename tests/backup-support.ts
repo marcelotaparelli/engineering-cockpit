@@ -151,7 +151,7 @@ async function untilReady(proc: Bun.Subprocess<"ignore", "pipe", "pipe">): Promi
   }
   reader.releaseLock();
 }
-async function spawnReady(script: string, env: Record<string, string>): Promise<Child> {
+export async function spawnReady(script: string, env: Record<string, string>): Promise<Child> {
   const proc = Bun.spawn([process.execPath, "--no-env-file", "-e", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env }, cwd: REPO });
   try { await untilReady(proc); }
   catch (error) { proc.kill("SIGKILL"); await proc.exited; throw error; }
@@ -187,6 +187,7 @@ export const TRY_RUNTIME_STORE = `
   try { new RuntimeStore(process.env.DB_PATH).close(); console.log("opened"); } catch (error) { console.log(error.code ?? String(error)); }
 `;
 export const STORE_MODULE = join(REPO, "src", "runtime-store.ts");
+export const BACKUP_MODULE = join(REPO, "src", "backup.ts");
 
 /** The refusal code a call ends with ("no_error" if it returned, the raw text for a foreign error). */
 export function codeOf(fn: () => unknown): string {

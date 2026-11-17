@@ -3,8 +3,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { backup } from "../src/backup.ts";
+import { procDatabaseHolders } from "../src/runtime-store.ts";
 import {
-  buildData, codeOf, counts, dropRoot, holdOpen, leaveHotJournal, makeDest, makeRoot, sha256, snapshotDir, STORE_MODULE, thrown,
+  BACKUP_MODULE, buildData, codeOf, counts, dropRoot, holdOpen, leaveHotJournal, makeDest, makeRoot, sha256, snapshotDir, spawnReady, STORE_MODULE, thrown,
   TRY_RUNTIME_STORE, type Built,
 } from "./backup-support.ts";
 
@@ -86,6 +87,34 @@ describe("backup (ADR-0010 s9)", () => {
       },
     });
     expect(seen).toBe("runtime_database_in_use");
+  });
+
+  test("caso 12 (backup side, A1): the fence alone — a Cockpit starting right after the partial directory is created (before any copy) refuses", () => {
+    let seen = "";
+    backup({ dataDir: built.dataDir, mode: "host", dest }, {
+      hook: step => {
+        if (step !== "backup:partial_created") return;
+        const child = Bun.spawnSync([process.execPath, "--no-env-file", "-e", TRY_RUNTIME_STORE], {
+          env: { ...process.env, DB_PATH: join(built.runtimeDir, "runtime.sqlite"), STORE_MODULE }, stdout: "pipe", stderr: "pipe",
+        });
+        seen = child.stdout.toString().trim();
+      },
+    });
+    expect(seen).toBe("runtime_database_in_use");
+  });
+
+  test("A1: after backup() returns, the still-living process holds no descriptor on any source database", async () => {
+    const alive = await spawnReady(`
+      const { backup } = require(process.env.BACKUP_MODULE);
+      backup({ dataDir: process.env.DATA_DIR, mode: "host", dest: process.env.DEST });
+      console.log("ready");
+      setInterval(() => {}, 1000);
+    `, { BACKUP_MODULE, DATA_DIR: built.dataDir, DEST: dest });
+    try {
+      for (const name of ["runtime.sqlite", "grants.sqlite"]) {
+        expect([name, procDatabaseHolders(join(built.runtimeDir, name))]).toEqual([name, []]);
+      }
+    } finally { await alive.killAndReap(); }
   });
 
   test("caso 20: grants.sqlite with another application_id -> unexpected_application_id, the .partial-* is reported", () => {
