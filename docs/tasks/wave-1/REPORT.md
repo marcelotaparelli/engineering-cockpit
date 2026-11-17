@@ -11,7 +11,7 @@ Atualizado pelo coordenador a cada entrega verificável. Só entra aqui o que fo
 
 | Tarefa | Modelo / effort | Estado | Progresso comprovado | Bloqueio | Próxima ação |
 | --- | --- | --- | --- | --- | --- |
-| OPS-01 | Sonnet / medium | **entregue; em revisão Opus / high** | `5732a85`: coletor POSIX `sh` (SHA-256 `4f27912d…bee7af`), documento e teste; G0 limpo (4 arquivos próprios, 742 linhas novas). Reportado pelo builder: teste do coletor 15/15, suíte 547/547, typecheck limpo; nesta VM o coletor sai com código 2 e tudo `NOT_VERIFIED`. Passos 5 e 6 reimplementados no coletor (só host); quatro leituras do ADR-0011 incluídas | decisão do operador: os passos 2 e 3 (`doctor`, `f1-accept real-readonly`) só rodam com `--allow-token-format-read`, porque o `doctor` abre o arquivo de token local para validar o formato | revisão de segurança → correções → delta → integração → HUM-01 |
+| OPS-01 | Sonnet / medium | **revisada (Opus / high): aprovada com correções obrigatórias; NÃO liberada; correção em andamento** | `5732a85`. A revisão confirmou por sonda: nenhum caminho que pare, inicie ou reinicie serviço, opere VM ou execute código vindo de dados; token e ambiente do serviço não vazam; `--print` não executa nada. Relatório: [reviews/OPS-01-review-1.md](reviews/OPS-01-review-1.md) | **4 achados altos:** segredos de launchers saem em claro (mascaramento heurístico); launcher como link simbólico imprime conteúdo de credencial; `msb list` em JSON compacto leva todos os campos; conferência do repositório dá `OBSERVED` quando o `find` falha. **3 médios:** Bun escreve cache no `HOME`; teste estático burlável (11 mutações passam); `--print` não mostra tudo que as ferramentas chamadas executam | correções do builder (saída só por extração positiva; passos 2 e 3 com conferência do manifesto por `sha256sum`) → revisão delta Opus → gate → integração → HUM-01 |
 | FND-04 | Sonnet / low | **entregue; aceite não cumprido; em revisão Sonnet / medium** | `c0e1d21`: G0 limpo; suíte 532/532; typecheck limpo; visual idêntico ao de `feat/auth-profiles-p0`. Sessão: 30/30 antes e depois (não reproduzido; causa inferida). Visual: **29/30** e depois 30/30 | a falha única do visual é de outro tipo (login não apareceu em 6 s sob carga) | revisor prova ou refuta a causa do relógio e repete o visual 30× medindo carga; se for limite de tempo, tarefa própria |
 | INT-01a | Opus / high | **aceita; integrada (`int/ok-001`)** | `c4e592e`: `docs/reviews/auth-profiles-p0.md` (120 linhas), 13 achados (2 altos, 4 médios, 5 baixos, 2 informativos). Suíte da branch 618/618 e typecheck limpos, rodados pelo revisor em worktree destacado. Coordenador conferiu no código F1, F2 e F4: procedem [V] | — | correções exigidas viram tarefas da onda seguinte (a branch tem dono; não foi tocada) |
 | DATA-01a | Opus / high | **aceita; integrada (`int/ok-002`)** | `373c340` + delta `405b79c`: ADR-0010 (backup e restauração, só modo frio), 35 casos de teste numerados (7 e 9 adiados), medições em bancos temporários. Lido inteiro pelo coordenador; cerca conferida no código (`src/runtime-store.ts:285-292`); delta relido | — | libera DATA-01b quando FND-03 integrar. Uso sobre dados reais: ato do operador |
@@ -48,7 +48,8 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 
 | Tarefa | Teto [H] | Medido [M] | Duração |
 | --- | --- | --- | --- |
-| OPS-01 | 250 mil | 140 722 | 20 min 4 s |
+| OPS-01 | 250 mil | 140 722 (correções à parte) | 20 min 4 s |
+| OPS-01, revisão Opus | 80 mil | **162 364 (o dobro do teto)** | 11 min 5 s |
 | PROV-05 | 250 mil | 107 925 (execução + 1º delta; correção à parte) | 12 min 15 s |
 | PROV-05, revisão | 80 mil | 69 367 | 1 min 41 s |
 | FND-01 | 80 mil | **99 941 com o delta (acima do teto em 25 %; 84 077 antes do delta)** | 2 min 40 s + 33 s |
@@ -88,6 +89,7 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 - A emenda do ADR-0010 para `registry.sqlite` é precondição de ligar perfis (senão todo backup passa a ser recusado).
 
 ## Observações de processo
+- **Teto estourado na revisão de OPS-01:** 162 mil contra 80 mil. A revisão construiu um ambiente falso completo e executou onze mutações e mais de quinze sondas de vazamento; achou quatro altos que a leitura não acharia. Revisão de segurança R3 com sonda executada é classe M, não S.
 - **Teto estourado em FND-01:** 84 mil contra 80 mil. O agente não vê o próprio contador; a classe S ficou curta para nove arquivos com cinco fontes. Para a onda seguinte: tarefas de regras e modelos na classe M, ou divididas.
 - **`/tmp` é tmpfs de 512 MB** e encheu uma vez (teste de 100 MB do DATA-01a, apagado pelo próprio autor). Regra acrescentada aos briefs seguintes: sondas pequenas.
 - **Processos zumbis de Chromium** ficam na tabela de processos depois das execuções visuais (o `init` da VM não os recolhe). Não ocupam memória; registrados para FND-03 medir.
