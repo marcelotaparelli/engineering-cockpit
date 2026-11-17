@@ -1,12 +1,12 @@
 # DATA-01a — handoff
 
-**Estado:** pronto para revisão (coordenador lê o ADR inteiro; operador vê no relatório da onda).
+**Estado:** aceito pelo coordenador com D1-D4 (delta aplicado); operador vê no relatório da onda.
 **Branch / worktree:** `task/DATA-01a-backup-adr` · `/worktrees/ck-DATA-01a` · base `int/ok-000` (`b571f26`).
 **Arquivos:** `docs/adr-0010-backup-restauracao.md` (novo), este handoff. Nenhum código.
 
 ## O que foi feito
 - Lidos: COMMON, brief, FIRST-WAVE (fichas DATA-01a/b), DECISIONS §0, e o código da lista do brief (aberturas de banco, `src/runtime-store.ts:279-407`, `src/config.ts`, migrações e `user_version`), mais trechos de `src/index.ts`, `src/execution.ts` (`digest.key`), `src/discovery.ts`, `src/store.ts`, `src/grant-store.ts`, `src/service.ts`, `src/paths.ts` para fundamentar decisões. Branches: só `git grep` dos nomes e `application_id` (sem revisão).
-- ADR-0010 escrito: inventário e decisão por arquivo; garantias e limites de `VACUUM INTO`; modos frio/`--live`; interface exata (CLI, API, hooks, códigos); algoritmo de backup, manifesto, verify e restore; prova de serviço parado + cerca por descritor; `.pre-restore-<stamp>`; permissões; recusa em árvore Git; 35 casos de teste numerados; fora de escopo; hipóteses; riscos; 4 pontos de decisão.
+- ADR-0010 escrito: inventário e decisão por arquivo; garantias e limites de `VACUUM INTO`; modo frio (o vivo foi adiado no delta); interface exata (CLI, API, hooks, códigos); algoritmo de backup, manifesto, verify e restore; prova de serviço parado + cerca por descritor; `.pre-restore-<stamp>`; permissões; recusa em árvore Git; 35 casos de teste numerados; fora de escopo; hipóteses; riscos; 4 pontos de decisão.
 
 ## Comandos executados e resultado (todos em bancos temporários no scratchpad; nenhum `data/` nem banco do operador)
 - `bun:sqlite` 1.4.4 / SQLite 3.53.4: `busy_timeout` padrão 0, `journal_mode` padrão `delete` [M].
@@ -26,7 +26,11 @@
 ## Bloqueios
 Nenhum.
 
+## Delta da revisão do coordenador
+- D2: só modo frio. Retirados `--live` (CLI e assinatura), `active_runs`, contagem de runs ativos e o campo `service` do manifesto; §3 reescrito (pids → sempre `service_running`); modo vivo, medição e precondição (`busy_timeout` no serviço) movidos para §10. Casos 7 e 9 marcados como adiados, sem renumerar; nenhum outro caso dependia de `--live`.
+- D1: linha no §12 registrando para o operador que `digest.key` (segredo) vai para o backup e que ele pode vetar antes do primeiro uso real. D3 aceito. D4: no §10, a emenda de `registry.sqlite` é precondição de integrar `feat/auth-profiles-p0` ligada.
+
 ## Próxima ação
-Coordenador revisa o ADR e decide D1-D4 (§12). Depois, DATA-01b implementa exatamente §4-§9.
+DATA-01b implementa exatamente §4-§9 (sem os casos 7 e 9).
 
 **MemAvailable:** início 3260 MiB · fim 3039 MiB. **Duração:** ~15 min de relógio.

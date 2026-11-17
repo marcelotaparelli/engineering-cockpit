@@ -1,7 +1,7 @@
 # ADR-0010 — Backup e restauração dos bancos SQLite do Cockpit
 
 **Data:** 2026-11-17 · **Tarefa:** DATA-01a (desenho) · **Implementação:** DATA-01b (`src/backup.ts`, `scripts/backup.ts`, `tests/backup*.test.ts`, seção do runbook, evidência do ensaio) · **Base:** `int/ok-000` (`b571f26`)
-**Estado:** proposto. A ferramenta pode ser integrada com a aprovação do coordenador; **usá-la sobre os dados reais do operador exige aprovação do operador** (FIRST-WAVE, ficha DATA-01a).
+**Estado:** aceito pelo coordenador em 2026-11-17 com as decisões D1-D4 do §12 (só modo frio nesta onda). A ferramenta pode ser integrada com a aprovação do coordenador; **usá-la sobre os dados reais do operador exige aprovação do operador** (FIRST-WAVE, ficha DATA-01a).
 **Relação:** precondição de toda mudança de schema ou de local dos dados (DECISIONS §0.2, ajuste 2; DH-03). **Não decide onde os dados moram** (ADR-0011, SEC-01a): origem e destino entram por parâmetro.
 
 Rótulos: **[V]** lido no código nesta sessão · **[M]** medido nesta sessão (Bun 1.4.4, SQLite 3.53.4, bancos temporários criados no scratchpad; nenhum banco do operador aberto) · **[I]** inferido · **[H]** hipótese.
@@ -27,7 +27,7 @@ Layout do diretório de dados, `<dataDir>` = `COCKPIT_DATA_DIR` ou `<repo>/data`
 **Unidade de backup = o diretório `<dataDir>/runtime-<mode>/`**, com lista fechada de entradas. Isso faz a restauração ser **uma** troca de diretório (§6) e não deixa arquivo desconhecido de fora sem aviso.
 
 ### 1.1 Por que `cockpit-<mode>.sqlite` fica de fora
-O serviço só escreve nele, e cada descoberta apaga e regrava tudo (`src/discovery.ts:45` → `src/store.ts:59-63`, `DELETE FROM vm_registry; DELETE FROM projects; DELETE FROM snapshot_meta`). O único leitor é o `host-check` (`src/host-check.ts:65`) [V]. Não há estado do operador ali. Ficando de fora: a restauração não toca nele, o modo `--live` não segura trava nele (é o banco com escrita periódica) e a restauração não precisa de um segundo `rename`. Se um dia ele passar a guardar estado, este ADR é emendado.
+O serviço só escreve nele, e cada descoberta apaga e regrava tudo (`src/discovery.ts:45` → `src/store.ts:59-63`, `DELETE FROM vm_registry; DELETE FROM projects; DELETE FROM snapshot_meta`). O único leitor é o `host-check` (`src/host-check.ts:65`) [V]. Não há estado do operador ali. Ficando de fora: a restauração não toca nele e não precisa de um segundo `rename`. Se um dia ele passar a guardar estado, este ADR é emendado.
 
 ### 1.2 Por que `digest.key` entra
 Sem a chave original, um reenvio com chave de idempotência antiga é recusado como `idempotency_key_conflict` (`src/execution.ts:285`) [V]: seguro, mas a restauração não reproduziria o estado. A chave já mora ao lado dos bancos, com a mesma proteção (0600 em diretório 0700); no backup fica igual (§7). Ela **nunca** é impressa nem resumida; o manifesto guarda só tamanho e SHA-256. Ver ponto de decisão D1.
@@ -43,31 +43,31 @@ Sem a chave original, um reenvio com chave de idempotência antiga é recusado c
 Método de cópia de **todo** arquivo SQLite: conexão `new Database(path, { readonly: true, strict: true })` (padrão de `src/e0-recovery.ts:294`), `PRAGMA busy_timeout=5000` **na conexão da ferramenta**, `db.prepare("VACUUM INTO ?").run(destino)` (parâmetro ligado; sem montar SQL com caminho) [M].
 
 Garante:
-1. **Instantâneo consistente** de cada banco: só transações confirmadas até o início da leitura; nada de transação em curso [I: semântica documentada do SQLite, não medida aqui; DATA-01b prova no caso 7 do §9].
+1. **Instantâneo consistente** de cada banco: só transações confirmadas até o início da leitura; nada de transação em curso [I: semântica documentada do SQLite, não medida aqui]. No modo frio desta onda não há escritor concorrente; a prova com escritor vivo (caso 7) foi adiada junto com `--live`.
 2. A fonte nunca é escrita: conexão somente leitura. Com journal quente (serviço morto no meio de uma escrita), a abertura falha com `SQLITE_READONLY_ROLLBACK` e fonte e journal ficam intactos (SHA-256 iguais antes e depois) [M]. A ferramenta recusa com `source_hot_journal`; quem desfaz o journal é o próprio Cockpit na próxima partida.
 3. Saída sem arquivos laterais, em modo `delete`, mesmo se a fonte estiver em WAL (cabeçalho bytes 18-19 = `1,1`) [M]. O conteúdo de um WAL confirmado entra na cópia [M].
 4. `VACUUM INTO` recusa destino existente (`output file already exists`) e não roda dentro de transação [M]. A ferramenta nunca sobrescreve.
 
 Não garante:
-1. **Consistência entre bancos.** Cada banco é copiado em sequência. O Cockpit também nunca escreve dois bancos numa transação: conexões separadas (`src/runtime-store.ts:339`, `src/grant-store.ts:67`), sem `ATTACH` em `src/` [V]. Com o serviço parado (modo padrão) todos estão quietos e o conjunto é coerente; em `--live` o `grants.sqlite` pode ser alguns milissegundos mais novo que o `runtime.sqlite`. Aceitável: a partida reconcilia concessões (`src/index.ts:43-44`) [I].
+1. **Consistência entre bancos.** Cada banco é copiado em sequência. O Cockpit também nunca escreve dois bancos numa transação: conexões separadas (`src/runtime-store.ts:339`, `src/grant-store.ts:67`), sem `ATTACH` em `src/` [V]. Com o serviço parado (único modo desta onda) todos estão quietos e o conjunto é coerente [I].
 2. **Bytes iguais à fonte.** `VACUUM` reconstrói páginas: o SHA-256 do manifesto é o da **cópia**, e a igualdade com a fonte é provada por conteúdo (contagens, `integrity_check` e, nos testes, linhas).
-3. **Inocuidade para o serviço vivo.** O Cockpit usa journal `delete` e `busy_timeout` 0 (padrão do Bun; nenhum `busy_timeout` ou `journal_mode` em `src/`) [V+M]. Enquanto a cópia segura a trava de leitura, **todo commit do serviço falha na hora com `SQLITE_BUSY`** [M: banco de 100 MB, `VACUUM INTO` em 225 ms em tmpfs; um escritor a cada 2 ms teve 96 falhas `SQLITE_BUSY` nesse intervalo]. Daí o §3.
+3. **Inocuidade para o serviço vivo.** O Cockpit usa journal `delete` e `busy_timeout` 0 (padrão do Bun; nenhum `busy_timeout` ou `journal_mode` em `src/`) [V+M]. Enquanto a cópia segura a trava de leitura, **todo commit do serviço falha na hora com `SQLITE_BUSY`** [M: banco de 100 MB, `VACUUM INTO` em 225 ms em tmpfs; um escritor a cada 2 ms teve 96 falhas `SQLITE_BUSY` nesse intervalo]. Por isso, nesta onda, só backup frio (§3); o modo vivo ficou adiado (§10).
 
 ---
 
-## 3. Modos: frio (padrão) e `--live`
+## 3. Só backup frio: prova de que o serviço está parado
 
 A ferramenta sonda quem segura `runtime.sqlite` com `procDatabaseHolders` (`src/runtime-store.ts:285-303`, importada, não alterada), a mesma checagem que impede dois Cockpits (`src/runtime-store.ts:341-345`).
 
-| Sonda | Sem `--live` | Com `--live` |
-|---|---|---|
-| `null` (sem `/proc`) | recusa `ownership_not_verifiable` | recusa `ownership_not_verifiable` |
-| `[]` | **backup frio** (`service: "stopped"`) | backup frio (a flag não muda nada) |
-| pids | recusa `service_running` | conta runs ativos (`ACTIVE_RUN_STATUSES`, `src/runtime-store.ts:151`; mesma consulta de `src/e0-recovery.ts:297`). `> 0` → recusa `active_runs`; `0` → backup vivo (`service: "running"`) |
+| Sonda | Resultado |
+|---|---|
+| `null` (sem `/proc`) | recusa `ownership_not_verifiable` |
+| `[]` | backup |
+| pids | recusa `service_running` (sempre; não há modo vivo nesta onda) |
 
-**Cerca:** logo **antes** da sonda, a ferramenta abre um descritor `O_RDONLY` em `runtime.sqlite` e o mantém até o fim. Um Cockpit que tente partir durante o backup vê esse descritor e recusa com `runtime_database_in_use` (`src/runtime-store.ts:344-345`), código 78, sem reinício pelo systemd (`src/config.ts:24-25`, `src/service.ts:294`) [V]. A sonda enxerga descritor comum de outro processo [M]. Efeito colateral dito no runbook: quem iniciar o serviço durante um backup frio precisa iniciá-lo de novo depois.
+**Cerca:** logo **antes** da sonda, a ferramenta abre um descritor `O_RDONLY` em `runtime.sqlite` e o mantém até o fim (a sonda exclui o próprio pid). Um Cockpit que tente partir durante o backup vê esse descritor e recusa com `runtime_database_in_use` (`src/runtime-store.ts:344-345`), código 78, sem reinício pelo systemd (`src/config.ts:24-25`, `src/service.ts:294`) [V]. A sonda enxerga descritor comum de outro processo [M]. Efeito colateral dito no runbook: quem iniciar o serviço durante um backup precisa iniciá-lo de novo depois.
 
-Por que `--live` existe: a ficha DATA-01b exige backup com escrita concorrente, e parar o serviço para uma cópia de rotina custa caro. Por que recusa runs ativos: é quando o serviço escreve sem parar (journal, histórico, progresso); sem run ativo, sobram cliques do operador numa janela de milissegundos. A causa de fundo (`busy_timeout` 0 no serviço) fica para o lote seguinte (§10).
+Por que só frio: com o serviço vivo, a cópia faz commits do Cockpit falharem com `SQLITE_BUSY` (§2, medido), e o uso que justifica a ferramenta agora (antes de mudança de schema ou de local dos dados) é com o serviço parado. O desenho do modo vivo está em §10.
 
 ---
 
@@ -75,7 +75,7 @@ Por que `--live` existe: a ficha DATA-01b exige backup com escrita concorrente, 
 
 CLI, sem padrões e sem ler `COCKPIT_*` (o operador diz origem e destino; evita tocar `<repo>/data` por acidente):
 ```
-bun --no-env-file scripts/backup.ts backup  --data-dir <abs> --mode host|mock --dest <abs> [--live]
+bun --no-env-file scripts/backup.ts backup  --data-dir <abs> --mode host|mock --dest <abs>
 bun --no-env-file scripts/backup.ts verify  --from <abs>
 bun --no-env-file scripts/backup.ts restore --from <abs> --data-dir <abs> --mode host|mock
 ```
@@ -89,7 +89,7 @@ export interface BackupDeps {                       // padrão de RuntimeOwnersh
   now?: () => Date;
   hook?: (step: string) => void;                    // só testes: falha ou pausa injetada em pontos nomeados
 }
-export function backup(o: { dataDir: string; mode: Mode; dest: string; live: boolean }, deps?: BackupDeps): BackupReport;
+export function backup(o: { dataDir: string; mode: Mode; dest: string }, deps?: BackupDeps): BackupReport;
 export function verifyBackup(dir: string, deps?: BackupDeps): VerifyReport;
 export function restore(o: { from: string; dataDir: string; mode: Mode }, deps?: BackupDeps): RestoreReport;
 ```
@@ -125,7 +125,7 @@ Também aceitos, **nunca copiados**: `<banco>-journal`, `<banco>-wal`, `<banco>-
 7. `digest.key`: `openSync(O_RDONLY | O_NOFOLLOW)`, `fstat` regular, `nlink 1`, dono = uid, `(mode & 0o077) === 0`, tamanho 32 (as regras de `src/execution.ts:113`) → senão `runtime_dir_unsafe`; gravar em `<partial>/digest.key` com flag `wx` 0600, `fsync`; o buffer é zerado depois (como `src/config.ts:83`).
 8. Escrever `<partial>/manifest.json` (`wx`, 0600, `fsync`), `fsync` do diretório `<partial>`.
 9. Verificar o `<partial>` com §6.1 passos 2-4 (o mesmo código de `verify`; o passo 1 não se aplica porque o nome ainda é `.partial-`). Falhou → recusa, `.partial-*` fica.
-10. `rename` para `<dest>/cockpit-backup-<mode>-<stamp>` (existe → `destination_exists`), `fsync` de `<dest>`. Hook `backup:renamed`. Só então fechar a cerca e imprimir `backup.done` com caminho, `service`, e por banco `bytes`, `user_version`, `copy_ms`. Um diretório sem prefixo `.partial-` é, portanto, sempre um backup já verificado.
+10. `rename` para `<dest>/cockpit-backup-<mode>-<stamp>` (existe → `destination_exists`), `fsync` de `<dest>`. Hook `backup:renamed`. Só então fechar a cerca e imprimir `backup.done` com caminho e, por banco, `bytes`, `user_version`, `copy_ms`. Um diretório sem prefixo `.partial-` é, portanto, sempre um backup já verificado.
 
 Falha em qualquer passo: a cerca é fechada, `.partial-*` fica onde está e entra no relatório (`partial_left`). A fonte nunca foi aberta para escrita.
 
@@ -136,7 +136,6 @@ Falha em qualquer passo: a cerca é fechada, `.partial-*` fica onde está e entr
   "created_at": "2026-11-17T15:04:05.123Z",
   "mode": "host",
   "source_data_dir": "/abs/data",
-  "service": "stopped",
   "sqlite_version": "3.53.4",
   "files": [
     { "name": "runtime.sqlite", "kind": "sqlite", "bytes": 81920, "sha256": "<64 hex>",
@@ -146,7 +145,7 @@ Falha em qualquer passo: a cerca é fechada, `.partial-*` fica onde está e entr
   ]
 }
 ```
-Regras: `files` na ordem da lista fechada, só os presentes; chaves de `tables` ordenadas; `bytes` e `sha256` são da cópia; `service` ∈ {`stopped`,`running`}. Na leitura: tamanho ≤ 1 MiB, JSON válido, **chaves exatamente estas** (sobra ou falta → `manifest_invalid`), `format` igual, `mode` válido, nomes da lista fechada sem repetição, `runtime.sqlite` presente.
+Regras: `files` na ordem da lista fechada, só os presentes; chaves de `tables` ordenadas; `bytes` e `sha256` são da cópia. Na leitura: tamanho ≤ 1 MiB, JSON válido, **chaves exatamente estas** (sobra ou falta → `manifest_invalid`), `format` igual, `mode` válido, nomes da lista fechada sem repetição, `runtime.sqlite` presente.
 
 ---
 
@@ -199,7 +198,7 @@ O runbook (DATA-01b) traz o `mv` exato para cada linha. Sem `--resume`: o caso �
 ---
 
 ## 8. Códigos de recusa (lista fechada)
-`usage_invalid` (saída 2) · `path_invalid` · `symlink_path_denied` · `destination_unsafe` · `destination_in_git_tree` · `destination_overlaps_source` · `destination_exists` · `runtime_dir_unsafe` · `ownership_mismatch` · `runtime_database_missing` · `unknown_entry` · `uncovered_database` · `ownership_not_verifiable` · `service_running` · `active_runs` · `source_hot_journal` · `unexpected_application_id` · `integrity_check_failed` · `backup_incomplete` · `backup_unsafe` · `manifest_invalid` · `manifest_mismatch` · `mode_mismatch` · `restore_leftover` · `pre_restore_exists` · `runtime_dir_appeared` · `cross_device`. Erro inesperado: `internal_error` (`safeCode`, `src/model.ts:14-15`), saída 1.
+`usage_invalid` (saída 2) · `path_invalid` · `symlink_path_denied` · `destination_unsafe` · `destination_in_git_tree` · `destination_overlaps_source` · `destination_exists` · `runtime_dir_unsafe` · `ownership_mismatch` · `runtime_database_missing` · `unknown_entry` · `uncovered_database` · `ownership_not_verifiable` · `service_running` · `source_hot_journal` · `unexpected_application_id` · `integrity_check_failed` · `backup_incomplete` · `backup_unsafe` · `manifest_invalid` · `manifest_mismatch` · `mode_mismatch` · `restore_leftover` · `pre_restore_exists` · `runtime_dir_appeared` · `cross_device`. Erro inesperado: `internal_error` (`safeCode`, `src/model.ts:14-15`), saída 1.
 
 ---
 
@@ -211,14 +210,14 @@ Regras de todos: fixtures só em `mkdtempSync(join(tmpdir(), "ck-backup-"))`; o 
 1. Frio, ida e volta por subprocesso (`bun --no-env-file scripts/backup.ts backup` e depois `restore` para outro `<dataDir>`): sessões, runs terminais, journal, aprovações, histórico, grants e auditoria criados pelas APIs reais. Conteúdo de cada tabela (todas as linhas, ordenadas por chave) igual entre fonte e restaurado; `integrity_check` ok nos dois; `digest.key` com bytes iguais.
 2. O restaurado abre nos stores reais: `new RuntimeStore(path)` e `new GrantStore(path)` sem erro e com as mesmas contagens. Um run deixado em `running` na fonte vira `unknown` na abertura (prova que a recuperação roda sobre dados restaurados, `src/runtime-store.ts:911`).
 3. Backup frio não altera a fonte: SHA-256 de cada arquivo de `runtime-<mode>/` igual antes e depois; nenhuma entrada nova ali.
-4. Manifesto: chaves exatas, `sha256`/`bytes` batem com os arquivos, `user_version` 6 e 1, `application_id` corretos, contagens iguais às da fonte, `service: "stopped"`.
+4. Manifesto: chaves exatas, `sha256`/`bytes` batem com os arquivos, `user_version` 6 e 1, `application_id` corretos, contagens iguais às da fonte.
 5. Permissões: diretório do backup 0700; todos os arquivos 0600 e `nlink 1`, mesmo com `umask` 022 no processo pai.
 6. Sem `grants.sqlite` nem `digest.key` (UI desligada): backup e restore funcionam; o manifesto lista só `runtime.sqlite`.
 
-**Escrita concorrente e serviço vivo**
-7. `--live` com escritor concorrente em processo filho (conexão `bun:sqlite` própria com `busy_timeout=5000`, inserindo na tabela `journal` de um `runtime.sqlite` real, `run_id` NULL, em transações de exatamente 10 linhas, até o backup terminar): backup conclui; `integrity_check` ok; contagem da tabela na cópia é múltiplo de 10 (sem transação pela metade) e fica entre a contagem antes e depois; `service: "running"`.
-8. Sem `--live`, processo filho segurando `runtime.sqlite` → `service_running`; nenhuma entrada criada em `<dest>`.
-9. `--live`, processo filho segurando `runtime.sqlite` e um run em `running` → `active_runs`; nada criado em `<dest>`.
+**Serviço vivo** (casos 7 e 9 adiados; os números não mudam)
+7. **Adiado junto com `--live`** (§10): backup com escritor concorrente; o desenho do caso fica registrado lá.
+8. Processo filho segurando `runtime.sqlite` → `service_running`; nenhuma entrada criada em `<dest>`.
+9. **Adiado junto com `--live`** (§10): recusa por run ativo.
 10. Sonda `null` (`deps.holders`) → `ownership_not_verifiable` em `backup` e em `restore`.
 11. `restore` com processo filho segurando `runtime.sqlite` → `service_running`; `<dataDir>` byte a byte igual e sem staging.
 12. Cerca: hook em `restore:swapped` roda `Bun.spawnSync` de um filho que faz `new RuntimeStore(path)` → o filho falha com `runtime_database_in_use`. Mesmo teste com hook em `backup:copied:runtime.sqlite`.
@@ -263,9 +262,9 @@ Regras de todos: fixtures só em `mkdtempSync(join(tmpdir(), "ck-backup-"))`; o 
 | Item | Por quê | Onde |
 |---|---|---|
 | Atalho `./scripts/cockpit backup` | `scripts/cockpit` é intocável nesta onda | lote seguinte |
-| `busy_timeout` (ou WAL) nas conexões do serviço, para `--live` esperar em vez de fazer o serviço falhar | exige mudar `src/runtime-store.ts:339` e `src/grant-store.ts:67` | lote seguinte, com teste próprio |
+| Modo vivo (`--live`): com sonda não vazia, contar runs ativos (`ACTIVE_RUN_STATUSES`, `src/runtime-store.ts:151`; consulta de `src/e0-recovery.ts:297`), recusar `active_runs` se > 0, senão copiar e gravar `"service": "running"` no manifesto. Casos 7 (escritor em `journal` em transações de 10 linhas, `busy_timeout=5000`, contagem na cópia múltiplo de 10) e 9 | medido: `busy_timeout` 0 no serviço faz seus commits falharem durante a cópia (96 `SQLITE_BUSY` em 225 ms, 100 MB). **Precondição:** `busy_timeout` (ou WAL) nas conexões do serviço, `src/runtime-store.ts:339` e `src/grant-store.ts:67`, com teste próprio | lote seguinte (D2) |
 | Checagem de versão de schema no `restore` | exige exportar `SCHEMA_VERSION` de `src/runtime-store.ts` | lote seguinte (hoje a partida do serviço recusa) |
-| `registry.sqlite` de auth-profiles e o que fazer com `profiles/` | outra unidade de troca e regra de credenciais | emenda na integração de `feat/auth-profiles-p0` |
+| `registry.sqlite` de auth-profiles e o que fazer com `profiles/` | outra unidade de troca e regra de credenciais | emenda deste ADR, **precondição de integrar `feat/auth-profiles-p0` ligada** (senão todo backup passa a ser recusado com `uncovered_database`) |
 | Troca atômica com `renameat2(RENAME_EXCHANGE)` | só via `bun:ffi`; o intervalo entre dois `rename` é de microssegundos e a falha não perde dados (§6.4) | só se acontecer |
 | Agendador, retenção automática, criptografia, incremental, cópia para fora da máquina | nenhum risco concreto agora; retenção automática apagaria backups, contra a regra de nunca apagar; criptografia exige guarda de chave; o banco é pequeno [H] | não planejado |
 | Assinatura do manifesto | quem escreve no diretório do backup forja backup e manifesto juntos; a proteção é o dono e 0700 | não planejado (§11) |
@@ -283,7 +282,7 @@ Hipóteses:
 - **H5** O tamanho dos bancos do operador é desconhecido (não foram abertos, por regra). `VACUUM INTO` escreve direto no arquivo, sem carregar o banco na RAM [I].
 
 Riscos residuais:
-- **R1** `--live` pode fazer um commit do serviço falhar com `SQLITE_BUSY` durante `copy_ms`, mesmo sem run ativo (clique do operador, concessão). Mitigação: frio é o padrão; `active_runs`; correção de fundo no lote seguinte.
+- **R1** O backup exige o serviço parado; quem iniciá-lo durante o backup precisa iniciá-lo de novo depois (cerca, §3).
 - **R2** Interrupção entre os dois `rename` deixa `runtime-<mode>` ausente; um serviço iniciado então cria um runtime vazio. Nada se perde; recuperação manual pelo runbook.
 - **R3** A cerca só barra quem faz a checagem de `RuntimeStore`. Um processo que abra o banco sem ela (ex.: `sqlite3` na mão) depois da sonda não é impedido; se já estava aberto antes, a sonda o vê.
 - **R4** Um backup pode estar fiel ao manifesto e ainda assim ser antigo ou do lugar errado: o manifesto traz `created_at` e `source_data_dir`, e o operador escolhe. Nada impede restaurar um backup velho de propósito.
@@ -292,8 +291,8 @@ Riscos residuais:
 
 ---
 
-## 12. Pontos para o coordenador ou o operador
-- **D1** `digest.key` vai junto no backup (§1.2). Alternativa: ficar de fora; aí, depois de uma restauração, reenvios antigos recebem `idempotency_key_conflict` (seguro, mas o estado muda).
-- **D2** Manter `--live` nesta onda (a ficha pede escrita concorrente) com a recusa por run ativo, ou deixar só o modo frio até o serviço ganhar `busy_timeout`. O desenho está pronto para os dois; tirar `--live` remove os casos 7 e 9 e muda o aceite da ficha.
-- **D3** `cockpit-<mode>.sqlite` fora (§1.1), apesar de a ficha falar em "os três de `develop`".
-- **D4** `vm-audit.sqlite` e `autopilot.sqlite` pré-listados por nome e `application_id`, vistos só pelo `git grep`, sem revisão das branches; e a recusa `uncovered_database` bloqueia o backup assim que auth-profiles entrar, até a emenda.
+## 12. Decisões do coordenador (2026-11-17)
+- **D1 — aceito:** `digest.key` entra no backup (§1.2). **Registrado para o operador:** é um segredo (chave HMAC) copiado para o diretório de backup; o operador pode vetar antes do primeiro uso real. Sem ela, depois de uma restauração, reenvios antigos recebem `idempotency_key_conflict` (seguro, mas o estado muda).
+- **D2 — decidido:** só modo frio nesta onda. `--live` adiado (§10), com a medição e a precondição. Casos 7 e 9 adiados sem renumerar; nenhum outro caso dependia de `--live` (o 12 usa a cerca, que existe no modo frio).
+- **D3 — aceito:** `cockpit-<mode>.sqlite` fora (§1.1).
+- **D4 — aceito:** `vm-audit.sqlite` e `autopilot.sqlite` pré-listados; a emenda para `registry.sqlite` é precondição de integrar `feat/auth-profiles-p0` ligada (§10).
