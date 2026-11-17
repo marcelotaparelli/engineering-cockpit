@@ -11,8 +11,8 @@ Atualizado pelo coordenador a cada entrega verificável. Só entra aqui o que fo
 
 | Tarefa | Modelo / effort | Estado | Progresso comprovado | Bloqueio | Próxima ação |
 | --- | --- | --- | --- | --- | --- |
-| OPS-01 | Sonnet / medium | em execução (leva 1) | — | — | revisão Opus / high |
-| FND-04 | Sonnet / low | em execução (leva 1) | — | — | revisão Sonnet / medium |
+| OPS-01 | Sonnet / medium | **entregue; em revisão Opus / high** | `5732a85`: coletor POSIX `sh` (SHA-256 `4f27912d…bee7af`), documento e teste; G0 limpo (4 arquivos próprios, 742 linhas novas). Reportado pelo builder: teste do coletor 15/15, suíte 547/547, typecheck limpo; nesta VM o coletor sai com código 2 e tudo `NOT_VERIFIED`. Passos 5 e 6 reimplementados no coletor (só host); quatro leituras do ADR-0011 incluídas | decisão do operador: os passos 2 e 3 (`doctor`, `f1-accept real-readonly`) só rodam com `--allow-token-format-read`, porque o `doctor` abre o arquivo de token local para validar o formato | revisão de segurança → correções → delta → integração → HUM-01 |
+| FND-04 | Sonnet / low | **entregue; aceite não cumprido; em revisão Sonnet / medium** | `c0e1d21`: G0 limpo; suíte 532/532; typecheck limpo; visual idêntico ao de `feat/auth-profiles-p0`. Sessão: 30/30 antes e depois (não reproduzido; causa inferida). Visual: **29/30** e depois 30/30 | a falha única do visual é de outro tipo (login não apareceu em 6 s sob carga) | revisor prova ou refuta a causa do relógio e repete o visual 30× medindo carga; se for limite de tempo, tarefa própria |
 | INT-01a | Opus / high | **aceita; integrada (`int/ok-001`)** | `c4e592e`: `docs/reviews/auth-profiles-p0.md` (120 linhas), 13 achados (2 altos, 4 médios, 5 baixos, 2 informativos). Suíte da branch 618/618 e typecheck limpos, rodados pelo revisor em worktree destacado. Coordenador conferiu no código F1, F2 e F4: procedem [V] | — | correções exigidas viram tarefas da onda seguinte (a branch tem dono; não foi tocada) |
 | DATA-01a | Opus / high | **aceita; integrada (`int/ok-002`)** | `373c340` + delta `405b79c`: ADR-0010 (backup e restauração, só modo frio), 35 casos de teste numerados (7 e 9 adiados), medições em bancos temporários. Lido inteiro pelo coordenador; cerca conferida no código (`src/runtime-store.ts:285-292`); delta relido | — | libera DATA-01b quando FND-03 integrar. Uso sobre dados reais: ato do operador |
 | SEC-01a | Opus / high | **aceita como proposta; integrada (`int/ok-003`)** | `b68f848` + delta `e49d0b3`: ADR-0011. Os três achados do coordenador corrigidos e relidos: destino de dados tem de ser novo e a volta nunca apaga dados posteriores (F1); nenhum passo do roteiro executa código da árvore compartilhada, exceto a volta ao layout antigo, declarada (F2); ensaio roda com `PATH` sem `msb`, e confere o efeito antes de prosseguir (F3) | **aprovação do operador** dos 9 pontos do ADR §11 antes de SEC-01b | SEC-01b só no Lote A. Pequena conciliação pendente: o passo 6 do roteiro cita `COCKPIT_DATA_DIR`, mas a ferramenta do ADR-0010 recebe `--data-dir`; acerta-se no runbook de SEC-01b |
@@ -48,8 +48,8 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 
 | Tarefa | Teto [H] | Medido [M] | Duração |
 | --- | --- | --- | --- |
-| OPS-01 | 250 mil | — | — |
-| FND-04 | 80 mil | — | — |
+| OPS-01 | 250 mil | 140 722 | 20 min 4 s |
+| FND-04 | 80 mil | 61 114 | 17 min 26 s (inclui 60 execuções com Chromium) |
 | INT-01a | 250 mil | 183 551 | 13 min 29 s |
 | DATA-01a | 250 mil | 179 071 (execução 167 122 + delta) | 12 min 49 s + 1 min 2 s |
 | SEC-01a | 250 mil | 164 093 (execução 137 559 + delta) | 10 min 9 s + 2 min 34 s |
