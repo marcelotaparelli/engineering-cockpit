@@ -54,7 +54,7 @@ export interface BackupReport {
   path: string; mode: Mode; files: { name: string; bytes: number; user_version: number | null; copy_ms: number | null }[];
   partial_left: string | null;
   /** The backup was published but the final flush failed: it exists, and may not survive a crash. The CLI exits 1. */
-  durability_unconfirmed?: true;
+  durability_unconfirmed?: true; applied?: true; note?: string;
 }
 export interface VerifyReport {
   path: string; mode: Mode; created_at: string; source_data_dir: string; sqlite_version: string;
@@ -64,8 +64,12 @@ export interface RestoreReport {
   from: string; data_dir: string; mode: Mode; pre_restore: string | null; files: { name: string; user_version: number | null }[];
   staging_left: string | null;
   /** The swap happened but the final flush failed. The CLI exits 1. */
-  durability_unconfirmed?: true;
+  durability_unconfirmed?: true; applied?: true; note?: string;
 }
+
+/** Fields of a report whose operation WAS applied but whose final flush failed: never to be read as "nothing happened". */
+export const UNCONFIRMED_NOTE = "the change is in place; durability was not confirmed; do not retry, verify";
+const UNCONFIRMED = { durability_unconfirmed: true as const, applied: true as const, note: UNCONFIRMED_NOTE };
 
 /** A refusal or failure: a `SafeError` that also says what was left on disk (names and paths only, never content). */
 export class BackupError extends SafeError {
@@ -413,7 +417,7 @@ function runBackup(o: { dataDir: string; mode: Mode; dest: string }, deps: Backu
     path: finalPath, mode,
     files: files.map(file => ({ name: file.name, bytes: file.bytes, user_version: file.kind === "sqlite" ? file.user_version : null, copy_ms: file.kind === "sqlite" ? file.copy_ms : null })),
     partial_left: null,
-    ...(durabilityUnconfirmed ? { durability_unconfirmed: true as const } : {}),
+    ...(durabilityUnconfirmed ? UNCONFIRMED : {}),
   };
 }
 
@@ -506,17 +510,20 @@ function runRestore(o: { from: string; dataDir: string; mode: Mode }, deps: Back
   for (const file of manifest.files) if (file.kind === "sqlite") fences.push(openFence(join(staging, file.name))); // the descriptors follow the inodes through the rename
   hook("restore:staged");
 
-  // 6. probe again, right before the swap, and verify the staging once more (what the hook left is what would be installed)
-  for (const path of guarded) probe(path, holders);
+  // 6. verify the staging once more (what the hook left is what would be installed; it can take seconds), THEN probe again.
+  // Between the last probe and the first rename there is nothing but the existence check of the destination.
   checkContents(staging, manifest, false);
-  if (current && lstatOrNull(preRestore)) throw refuse("pre_restore_exists");
+  for (const path of guarded) probe(path, holders);
+  if (current ? lstatOrNull(preRestore) : lstatOrNull(runtimeDir)) throw refuse(current ? "pre_restore_exists" : "runtime_dir_appeared");
 
-  // 7. the swap: the current directory is moved aside, never removed
+  // 7. the swap: the current directory is moved aside, never removed. `rename(2)` replaces an EMPTY directory and refuses a
+  // non-empty one or a file; so each destination is checked for existence right before its rename.
   try {
     if (current) {
       renameSync(runtimeDir, preRestore);
       ctx.preRestore = preRestore;
       hook("restore:moved_aside");
+      if (lstatOrNull(runtimeDir)) throw refuse("runtime_dir_appeared"); // someone made it in the gap: the staging and .pre-restore stay
     }
     try { renameSync(staging, runtimeDir); }
     catch (error) {
@@ -538,6 +545,6 @@ function runRestore(o: { from: string; dataDir: string; mode: Mode }, deps: Back
     from, data_dir: dataDir, mode, pre_restore: ctx.preRestore,
     files: manifest.files.map(file => ({ name: file.name, user_version: file.kind === "sqlite" ? file.user_version : null })),
     staging_left: null,
-    ...(durabilityUnconfirmed ? { durability_unconfirmed: true as const } : {}),
+    ...(durabilityUnconfirmed ? UNCONFIRMED : {}),
   };
 }
