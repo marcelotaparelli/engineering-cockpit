@@ -100,6 +100,23 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 - **Pendências de verificação ao vivo levantadas por PROV-05** (HUM-08): Codex instalado na VM de desenvolvimento é 0.169.0, fora da lista fixada (até 0.167.0); o Cockpit passa `--permission-mode default` e a ajuda do Claude 2.1.326 não lista `default`.
 - A emenda do ADR-0010 para `registry.sqlite` é precondição de ligar perfis (senão todo backup passa a ser recusado).
 
+## Investigação dos processos zumbis (2026-11-17 16:48 UTC, somente leitura, por ordem do operador)
+
+| Pergunta | Resposta | Evidência |
+| --- | --- | --- |
+| Quantos | 1 749 zumbis; 1 836 tarefas no total (processos vivos, threads e zumbis), **44,8 % de `kernel.pid_max` = 4 096** | [M] `ps`, `/proc/*/task` |
+| Origem | `chromium` 998, `sleep` 369, `chrome_crashpad` 326, `bash` 31, `sh` 8, `flock` 5, outros 11. Chromium vem das verificações visuais do aceite hermético; `sleep` vem dos amostradores de memória (meus, nos gates manuais, e do `scripts/gate.sh`) e de esperas dos agentes; `bash`/`sh`/`cat` vêm até dos comandos de coordenação | [M] |
+| Processo pai | **Todos com pai = PID 1**, que é `/init.krun` (o init de micro-VM do libkrun/Microsandbox). Ele adota os órfãos e **não os recolhe** | [M] `/proc/1/cmdline`, `ps -o ppid` |
+| Namespace | O mesmo namespace de PID do PID 1 (`pid:[4026531836]`): é o namespace raiz desta VM | [M] `/proc/*/ns/pid` |
+| cgroup | Todos no cgroup raiz (`0::/`). O controlador `pids` existe, mas o cgroup raiz não tem `pids.current` nem `pids.max`: **não há limite de cgroup**. O limite efetivo é `kernel.pid_max` = 4 096 (o `RLIMIT_NPROC` é 15 747, acima dele) | [M] `/sys/fs/cgroup` |
+| Evolução | 926 (15:48) → 1 380 (16:16) → 1 748 (16:37) → 1 749 (16:49). Sobe só durante execuções pesadas; **em repouso não cresce** (11 minutos, +1) | [M] `capacity.log` |
+| Custo por execução | gate completo: 65 a 70 zumbis; execução visual isolada: 7 a 10 | [M] FND-03, FND-04b |
+| Remédio | Só o reinício desta VM de desenvolvimento (ato do operador). Nada foi morto nem alterado | — |
+
+**Decisão do coordenador:** sem crescimento em repouso e sem pressão (45 % do limite), o HOLD de execuções pesadas vale **por orçamento**: no máximo **4 gates completos** até o fim da onda (gate `--task` de DATA-01b; gates `--integration` de OPS-01 e de DATA-01b; um de reserva), o que leva a estimativa a cerca de 2 030 zumbis (50 %). Nenhuma execução visual avulsa nem lote de repetição. **HOLD automático** de toda tarefa pesada se: zumbis acima de 2 500, ou tarefas totais acima de 60 % do `pid_max`, ou crescimento em repouso.
+
+**Achado para o produto [I], não verificado:** `init.krun` é o init das micro-VMs do Microsandbox, as mesmas em que o Cockpit roda os agentes no host do operador. Se as VMs de agentes usam o mesmo init, sessões longas lá dentro acumulam zumbis até esgotar o `pid_max` da VM. Verificar exige um comando dentro de VM (HUM-01b, depende de DH-16). Entra no backlog como observação de confiabilidade.
+
 ## Observações de processo
 - **OPS-01 é a tarefa mais cara da onda** (cerca de 500 mil tokens entre builder e revisor, antes da rodada 3) e a única que roda no host do operador. As duas revisões Opus acharam seis problemas altos por sonda executada. Lição: tarefa R3 que executa no host nasce com escopo mínimo e desenho Opus, não com builder Sonnet e correções em série.
 - **Trava única não é fila justa:** `flock` não atende por ordem de chegada; execuções longas e seguidas de um agente deixaram outro dezenas de minutos esperando. Para a onda seguinte: `scripts/gate.sh` é o único usuário da trava, e lotes de medição são agendados pelo coordenador em janela própria.
@@ -109,6 +126,6 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 - **Teto estourado em ORCH-01a:** 276 mil contra 250 mil; a revisão rodou a suíte da branch e cinco sondas. A arbitragem Opus ficou em 102 mil contra 100 mil.
 - **Teto estourado em FND-01:** 84 mil contra 80 mil. O agente não vê o próprio contador; a classe S ficou curta para nove arquivos com cinco fontes. Para a onda seguinte: tarefas de regras e modelos na classe M, ou divididas.
 - **`/tmp` é tmpfs de 512 MB** e encheu uma vez (teste de 100 MB do DATA-01a, apagado pelo próprio autor). Regra acrescentada aos briefs seguintes: sondas pequenas.
-- **Tabela de processos é recurso finito nesta VM** [M]: `kernel.pid_max` = 4096 e o `init` da VM não recolhe zumbis. Às 15:46 havia 922 (659 `chromium`, 218 `chrome_crashpad`); cada execução visual deixa de 7 a 10. Não ocupam memória, mas cada um segura um PID: esgotada a tabela, nenhum processo novo nasce. **Limite de admissão acrescentado:** acima de 2 500 zumbis, nenhuma tarefa nova com Chromium é aberta e o coordenador reporta. Só some com reinício da VM de desenvolvimento, que é ato do operador. No host Arch o `systemd` recolhe; é um efeito desta VM, não do produto.
+- **Tabela de processos é recurso finito nesta VM** [M] (investigação completa na seção acima): `kernel.pid_max` = 4096 e o `init` da VM não recolhe zumbis. Às 15:46 havia 922 (659 `chromium`, 218 `chrome_crashpad`); cada execução visual deixa de 7 a 10. Não ocupam memória, mas cada um segura um PID: esgotada a tabela, nenhum processo novo nasce. **Limite de admissão acrescentado:** acima de 2 500 zumbis, nenhuma tarefa nova com Chromium é aberta e o coordenador reporta. Só some com reinício da VM de desenvolvimento, que é ato do operador. No host Arch o `systemd` recolhe; é um efeito desta VM, não do produto.
 - **Um comando composto foi negado pelo classificador de permissões** (criar worktree e copiar dependências numa linha); em dois comandos passou. Os briefs seguintes já pedem dois comandos.
 - **Worktrees de revisão e de leitura das branches** (`ck-INT-01a-src`, `ck-INT-02a-src`, `ck-FND-04-review`, `ck-OPS-01-review`, `ck-PROV-05-review`) não são apagados por agentes: vão para a lista de limpeza do operador no fechamento.
