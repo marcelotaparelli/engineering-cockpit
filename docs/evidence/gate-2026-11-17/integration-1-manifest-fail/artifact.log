@@ -1,0 +1,11 @@
+1 | import { readFile, writeFile } from "node:fs/promises";
+2 | import { artifactManifest } from "../src/artifact.ts";
+3 | const manifest = await artifactManifest();
+4 | const target = new URL("../docs/artifact.sha256", import.meta.url);
+5 | if (process.argv[2] === "--check") {
+6 |   if (await readFile(target, "utf8") !== manifest) throw new Error("artifact_manifest_mismatch");
+                                                                 ^
+error: artifact_manifest_mismatch
+      at /worktrees/ck-FND-03/scripts/artifact.ts:6:62
+
+Bun v1.4.4 (Linux x64)

@@ -1,0 +1,22 @@
+{
+  "gate": "task",
+  "result": "PASS",
+  "exit_code": 0,
+  "reason": "all steps pass (artifact step ignored in task mode)",
+  "test_overrides": [],
+  "commit": "5f31f1e",
+  "tree_dirty": false,
+  "started": "2026-11-17T16:21:46Z",
+  "duration_s": 277,
+  "lock_wait_s": 0,
+  "total_s": 277,
+  "mem_readable": true,
+  "mem_available_mb": { "start": 2847, "min": 2112, "end": 2866 },
+  "load1": { "start": 0.37, "end": 0.63 },
+  "chromium_zombies_end": 1276,
+  "zombies_total_end": 1569,
+  "pid_max": 4096,
+  "zombie_pid_ratio": 0.383,
+  "acceptance_exit": 1,
+  "lock": "/worktrees/.ck-gate.lock"
+}

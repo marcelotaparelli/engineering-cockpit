@@ -1,0 +1,20 @@
+{
+  "gate": "task",
+  "result": "PASS",
+  "exit_code": 0,
+  "reason": "all steps pass",
+  "commit": "b38385b",
+  "tree_dirty": false,
+  "started": "2026-11-17T16:09:52Z",
+  "duration_s": 255,
+  "lock_wait_s": 0,
+  "total_s": 255,
+  "mem_available_mb": { "start": 2936, "min": 2184, "end": 2967 },
+  "load1": { "start": "0.34", "end": "0.48" },
+  "chromium_zombies_end": 1144,
+  "zombies_total_end": 1314,
+  "pid_max": 4096,
+  "zombie_pid_ratio": 0.321,
+  "acceptance_exit": 1,
+  "lock": "/worktrees/.ck-gate.lock"
+}

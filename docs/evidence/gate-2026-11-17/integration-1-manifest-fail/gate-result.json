@@ -1,0 +1,17 @@
+{
+  "gate": "integration",
+  "result": "FAIL",
+  "exit_code": 1,
+  "reason": "1 failing step(s)",
+  "commit": "d1701cd",
+  "tree_dirty": false,
+  "started": "2026-11-17T15:42:49Z",
+  "duration_s": 252,
+  "lock_wait_s": 8,
+  "total_s": 260,
+  "mem_available_mb": { "start": 2878, "min": 2192, "end": 2985 },
+  "load1": { "start": "0.82", "end": "0.22" },
+  "chromium_zombies_end": 877,
+  "acceptance_exit": 1,
+  "lock": "/worktrees/.ck-gate.lock"
+}
