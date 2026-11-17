@@ -1,6 +1,6 @@
 # Engineering Cockpit — Primeira onda de execução multiagente (Lote 0)
 
-**Data:** 2026-11-17 · **Base:** `develop` `6cdab8498d9c7f09ee51859287eb66de989174c7` · **Estado:** para aprovação final; nenhuma tarefa iniciada, nenhum agente de implementação executado
+**Data:** 2026-11-17 · **Base:** `develop` `6cdab8498d9c7f09ee51859287eb66de989174c7` · **Estado:** **aprovada pelo operador (GO do Lote 0, revisão `ddebb14`)**; em execução. Estado vivo, decisões do GO e medições: [docs/tasks/wave-1/REPORT.md](../tasks/wave-1/REPORT.md)
 **Documentos irmãos:** [DECISIONS](DECISIONS.md) · [MASTER-EXECUTION-PLAN](MASTER-EXECUTION-PLAN.md) · [MULTI-AGENT-EXECUTION](MULTI-AGENT-EXECUTION.md) · [TASK-BACKLOG](TASK-BACKLOG.md) · [TARGET-ARCHITECTURE](TARGET-ARCHITECTURE.md) · [ARCHITECTURE-AUDIT](ARCHITECTURE-AUDIT.md)
 
 Procedência: **[V]** verificado por comando ou leitura de código nesta sessão · **[M]** medido · **[H]** hipótese a calibrar · **[A]** atestado do operador.

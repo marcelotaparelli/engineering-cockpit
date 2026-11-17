@@ -1,6 +1,6 @@
 # Arquitetura e plano mestre do Engineering Cockpit
 
-**Estado (2026-11-17, revisão 2):** direção aprovada pelo operador **para planejamento**, com condições. Implementação, integração em `develop`, deploy e operações destrutivas **não** estão autorizados. A ordem da primeira onda aguarda aprovação final. Nada aqui foi implementado.
+**Estado (2026-11-17):** primeira onda (Lote 0) **aprovada para execução** pelo operador sobre a revisão `ddebb14`. Integração só em `integration/next`; `develop`, push, deploy, serviço, VMs, credenciais e dados continuam fora do alcance dos agentes. Estado vivo: [docs/tasks/wave-1/REPORT.md](../tasks/wave-1/REPORT.md).
 **Base auditada:** `develop` `6cdab8498d9c7f09ee51859287eb66de989174c7` · typecheck limpo · 532 testes, 0 falhas (medido na auditoria).
 
 | Ordem de leitura | Documento | Responde |

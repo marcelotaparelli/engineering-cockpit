@@ -47,6 +47,20 @@ Três partes: **§1** decisões de arquitetura recomendadas (DA), **§2** altern
 
 ---
 
+### 0.4 GO do Lote 0 (2026-11-17, sobre a revisão `ddebb14`)
+
+O operador aprovou a execução da primeira onda de [FIRST-WAVE.md](FIRST-WAVE.md), com cinco decisões adicionais:
+
+| # | Decisão do operador | Efeito no plano |
+| --- | --- | --- |
+| G1 | **[A]** A auditoria anterior no Arch já confirmou que a unidade systemd usa o repositório compartilhado como `WorkingDirectory` e `ExecStart`; o serviço estava inativo na consulta. Não repetir verificação já documentada | A1 está respondida por atestado. O passo 0 de FIRST-WAVE §8 e §11 está cumprido. O achado S1 deixa de ser inferência: a instalação operacional carrega código de uma árvore que as VMs de desenvolvimento alcançam |
+| G2 | Antecipar o desenho da instalação por releases isolados; preservar integralmente o desenvolvimento via Microsandbox e volumes montados; separar apenas a instalação operacional | SEC-01a (ADR-0011) entra nesta onda como tarefa de documento. SEC-01b (implementação) continua no Lote A e exige aprovação do ADR pelo operador |
+| G3 | Paralelismo adaptativo por medição real de CPU, RAM e pressão; 2 builders + 2 leituras é ponto de partida, não quantidade fixa | A regra de admissão de FIRST-WAVE §7 vale sem o teto fixo: o número de vagas é o que a fórmula e as amostras permitirem; sobe e desce pelas medições |
+| G4 | Orçamentos de tokens são limites, não metas | Briefs mínimos com lista fechada de leitura; estado em arquivos (handoff); modelo escalado só por critério de FIRST-WAVE §6 |
+| G5 | Memória operacional persistente do Mission Control é prioridade da onda seguinte, depois dos gates de segurança e persistência | MEM-01 (ADR-0008) abre a onda seguinte logo após SEC-01, SEC-06 e DATA-01/02 |
+
+Continuam proibidos aos agentes: `develop`, push, deploy, serviço da porta 8787, VMs reais, credenciais, migração de bancos ou diretórios, testes com quota real, arquivos sensíveis, branches de outros agentes, tratar `unknown` como finalizada sem evidência. A auditoria no Arch (HUM-01) continua humana.
+
 ## 1. Decisões de arquitetura recomendadas
 
 | ID | Decisão | Fundamento (auditoria) | Custo / troca | Gatilho de revisão |
