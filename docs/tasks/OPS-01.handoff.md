@@ -1,6 +1,6 @@
-# OPS-01 — handoff (rodada 3: coletor mínimo)
+# OPS-01 — handoff (rodada 3: coletor mínimo, com os 5 baixos da revisão delta)
 
-**Estado:** pronto para revisão (delta, Opus/high). Branch `task/OPS-01-hum01`. Coletor fixado em `88524f9`; SHA-256 `64c221fd2c76244d633fa8a9454763771ace7f4066de9a3f9bcac312393dd8b7`; 512 → 479 linhas (32,5 → 24,5 kB).
+**Estado:** pronto para revisão do diff. Branch `task/OPS-01-hum01`. Coletor fixado em `fd6296e`; SHA-256 `24e000fbf72c1dbd9084b9f40e3167be3fc5e8d37e7d6386460f9fcb5c812a87`; 512 linhas na rodada 2 → 479 no coletor mínimo (`88524f9`) → 502 com as correções.
 
 ## O que foi feito
 - `scripts/hum-01-collect.sh` reescrito: não executa nada de árvore Git (ferramenta localizada por `command -v` + `realpath`; sob `.git` não é usada); executor único `x`; saída só contagens, vocabulário fechado e caminhos validados; saída bruta só em variáveis `R_*`, nunca gravadas.
@@ -18,13 +18,20 @@
 8. Modo de teste: `mode=TEST` na 1ª linha de cada arquivo, inclusive `status.tsv`; exit 3 numa execução limpa (teste principal, nas duas shells).
 9. `--print` (nada executa; globs de credencial não expandidos), uid 0, saída fora de Git com caminho resolvido, `..`, manifesto que confere com `sha256sum --check`, código 2 nesta VM: "--print…", "guards", "criterion 5" (3 testes).
 
+## Revisão delta (5 baixos) e teste que cobre
+1. Verificador: aspas removidas antes de `CRED_RE`; variáveis protegidas só no bloco e nas atribuições/laços enumerados; `put` só literal; chamadas de validador enumeradas com contagem → 10 testes "review 3 mutation is rejected". O argumento de `ok` não pode vir só de variável sem saída bruta (o validador existe para isso); a regra adotada é a lista exata de chamadas.
+2. `unset -f` de `command`, `printf`, `cd`, `umask` e das ferramentas no início; `command -V` recusa função/alias (64); documento manda `env -i` e explica o `PATH` e o `XDG_RUNTIME_DIR` → "finding 2 (review 3)" (bash como `sh`, `BASH_FUNC_msb%%`/`grep`/`command`: nada executa, exit 3).
+3. Linha com número ímpar de `"` ou `'` → `value_format=unrecognised` → 2 casos novos em "cockpit.env: quoted…"; limite do valor em forma de caminho no documento.
+4. Frase do `mode=TEST` exclui o manifesto (documento).
+5. Diretório de launchers comparado por `realpath` com `<realpath de HOME>/<dir>` → "finding 5 (review 3)".
+
 ## Comandos executados e resultado
 - `sh -n scripts/hum-01-collect.sh` → 0; `bash --posix -n` → 0 (dentro do teste).
-- `bun --no-env-file test tests/hum-01-collect.test.ts` → 43 pass, 0 fail.
+- `bun --no-env-file test tests/hum-01-collect.test.ts` → 55 pass, 0 fail (era 43 antes da revisão delta).
 - `bun --no-env-file run typecheck` → exit 0.
 - Suíte completa (uma vez, sob `flock`): resultado na seção seguinte.
 
-## Suíte completa
+## Suíte completa (antes da revisão delta; não repetida, por decisão do coordenador)
 `flock /worktrees/.ck-gate.lock bun --no-env-file test` no commit `e364e86` (o mesmo código e documento do commit final; só este handoff mudou depois): **575 pass, 0 fail**, 54 arquivos, 158 s, exit 0. Log: scratchpad `ops01-r3/full-suite.log`.
 
 ## O que a auditoria deixa de responder
@@ -39,7 +46,7 @@ Saúde pelo `doctor` e aceite real da F1 (ato separado do operador); nomes de va
 Nenhum.
 
 ## Próxima ação
-Revisão delta (Opus/high) do coletor `88524f9`, com as sondas das rodadas 1 e 2.
+Revisão do diff `8c49bcf..HEAD`.
 
 ## Dúvidas
 Sem `timeout` (não está na lista do brief): um `msb` travado trava o coletor; documentado. O coordenador pode querer reavaliar.
