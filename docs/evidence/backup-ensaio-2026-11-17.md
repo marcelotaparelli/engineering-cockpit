@@ -39,3 +39,6 @@ Também verificado pelo teste: conteúdo de todas as linhas igual entre original
 
 ## Limites [M]/[I]
 Bancos de ~100 KiB: `copy_ms` de 1-3 ms não diz nada sobre o tempo nos bancos reais (hipótese H4/H5 do ADR segue aberta). Nada foi executado sobre dados do operador; isso é ato do operador.
+
+## Nota da segunda rodada
+Os passos de recuperação manual do runbook agora são três (`test ! -e`, `mv -T`, conferência) e o teste do caso 30 os executa como processos filhos reais (`Bun.spawn`), inclusive o caso "destino já existe e está vazio", em que o procedimento para no `test`. O ensaio de ida e volta acima não mudou.
