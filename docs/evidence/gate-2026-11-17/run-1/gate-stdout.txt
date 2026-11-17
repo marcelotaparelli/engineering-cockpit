@@ -1,0 +1,20 @@
+gate: waiting for the gate lock (/worktrees/.ck-gate.lock) held by another run...
+gate: lock acquired after waiting 8 s
+gate: mode=integration out=/worktrees/ck-FND-03/.cache/gate-runs/run-1 MemAvailable=2878 MB load1=0.82
+
+== gate integration ==
+  PASS           typecheck
+  PASS           suite
+  PASS           e4-drill
+  PASS           visual-check
+  PASS           brand-visual-check
+  PASS           f1-visual-check
+  PASS           f1-browser-acceptance
+  FAIL           artifact
+result:   FAIL (exit 1) - 1 failing step(s)
+duration: 252 s run + 8 s lock wait = 260 s
+memory:   MemAvailable MB start=2878 min=2192 end=2985
+load1:    start=0.82 end=0.22   chromium zombies: 877
+commit:   d1701cd (tree dirty: false)
+files:    /worktrees/ck-FND-03/.cache/gate-runs/run-1/gate-result.json  /worktrees/ck-FND-03/.cache/gate-runs/run-1/report.md
+exit=1
