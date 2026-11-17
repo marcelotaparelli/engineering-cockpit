@@ -1,40 +1,27 @@
-# OPS-01 — handoff
+# OPS-01 — handoff (rodada 2, após a revisão de segurança)
 
-**Estado:** pronto para revisão (Opus / high). Branch `task/OPS-01-hum01`.
+**Estado:** pronto para nova revisão. Branch `task/OPS-01-hum01`. Coletor fixado no commit `e10fa16`; SHA-256 `e4eb6bce46fba74f6ddfda8cf1570c40070ee9b6a84deaf8e9f0d615bc4421b4`.
 
-## O que foi feito
-- `scripts/hum-01-collect.sh` (POSIX sh): coletor somente leitura dos passos 1 a 8, `--print`, saída em diretório novo 0700 fora de árvore Git e fora do repositório, `status.tsv`, `REPORT.md`, `MANIFEST.sha256`.
-- `docs/arch/hum-01.md`: procedimento do operador, SHA-256 do coletor, tabela de passos, decisões, limites.
-- `tests/hum-01-collect.test.ts`: 15 testes (estáticos, `--print`, diretório de saída, fora do Arch, host Arch simulado).
+## O que há
+- `scripts/hum-01-collect.sh`, `docs/arch/hum-01.md`, `tests/hum-01-collect.test.ts` (35 testes). Passos 1 a 8 mais h1, h3, h4, h5 (ADR-0011).
 
-## Critérios de aceite (FIRST-WAVE, ficha OPS-01) e prova
-1. `--print`: teste "--print > lists commands and executes nothing" (log dos shims vazio, diretório não criado). [V]
-2. Lista fechada e palavras proibidas: testes estáticos "no forbidden verb...", "every command given to the runner...", "redirections only target..."; execução com PATH contendo só shims da lista fechada. [V]
-3. Credencial só recebe `stat`: teste "a credential path is only ever an argument of stat or find" + teste do host simulado (sentinela no conteúdo nunca aparece; nenhuma ferramenta além de `stat` recebe o caminho). [V]
-4. Passos independentes, `NOT_VERIFIED`: testes "Arch-like host but no msb and no systemd", "no running VM", passos 2/3 sem opt-in. [V]
-5. Nesta VM: código 2, passos 1 a 8 `NOT_VERIFIED`: testes "outside an Arch host" (os-release fictício e o real desta VM). [V]
-6. Diretório com `MANIFEST.sha256`; sem valores: teste do host simulado (valores `NAME=` mascarados, sem sentinela). [V]
-7. Documento com SHA do commit, SHA-256 e conferência: teste "document" compara o SHA-256 do script com o do documento. SHA do commit do coletor: `5fe0d9b` (o commit do documento não pode conter o próprio SHA). [V]
+## Correções da revisão (OPS-01-review-1.md) e teste que cobre
+1. Saída só por extração positiva (decisão 1): filtros por fonte, `unclassified_lines=N` — teste "steps observed, nothing planted leaves" (20 valores plantados: `curl -u`, heredoc, comentário, JSON, `--env NOME valor`, `echo | msb`, aspas, `$'…'`, 32 hex, base64 com `/`, `msb list` compacto com `env`, `ExecStart --token`, `cockpit.env` multilinha) e "no whole-line masking helper is left".
+2. Launcher link simbólico não é lido — mesmo teste (`skipped_symlink=`, sentinela do `auth.json` ausente).
+3. `msb list` compacto: só pares `name`/`status`/`state` — mesmo teste e "compact JSON, plain text, and a VM called running-old".
+4. `find` que falha vira `NOT_VERIFIED` (conferência do repositório e passo 6) — testes "a write inside the repo is a FAIL; a find that fails…" e "a failing find never becomes OBSERVED (step 6)".
+5. `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0`, cache e tmp do bun em `<out>/.work` — o repositório fica intacto em "with both, the tools run directly with bun…" [o zero arquivo em `$HOME` é do revisor, [M]; aqui só o ambiente é conferido pela leitura do código].
+6. Teste estrutural de toda palavra de comando, argumentos da lista fechada e redirecionamentos, com as 11 mutações do revisor mais 6 — testes "mutation is rejected: …" e "the structural checker finds nothing".
+7. `--print`/`--help`/documento listam o que as ferramentas fazem por baixo; passos 2 e 3 exigem `--execute-installation-checkout-code` e `--manifest-sha256` com `sha256sum --check --strict --quiet docs/artifact.sha256` e hash do manifesto antes de executar; nenhum binário de dentro do repositório fora da opção — testes "steps 2 and 3: execute checkout code only with…" (4) e "--print and --help".
+8. Argumentos do `ExecStart` fora; valor multilinha só vira nome; chave indentada achada; `running-old` parada não abre o passo 8 (exige `status=`/`state=` igual a `running`/`started`); caminhos reais comparados (link, `..`); uid 0 recusado; `.work` no manifesto; ganchos só com `HUM01_TEST=1` e "MODO DE TESTE" — testes "guards", "an indented COCKPIT_DATA_DIR…", "the manifest covers .work too".
 
-## Acréscimo do coordenador (ADR-0011)
-Passos `h1` (COCKPIT_DATA_DIR + nomes das chaves + `stat` do token), `h3` (bun/msb: `stat` do arquivo e do `realpath`, `--version`), `h4` (`git -C $HOME rev-parse --is-inside-work-tree`), `h5` (origens de volumes dos launchers e menção a `.local`/`.config`). Todos cabem; `realpath` e `git` entraram na lista fechada (git só com esses argumentos, travado no teste). Visíveis no `--print` e documentados em `docs/arch/hum-01.md`. SHA-256 do coletor atual: `4f27912d89b9e3c8edfa230c1d986f3553040d4e350d61404dbb3b3406bee7af`. Limite: `git` lê a configuração global do usuário e pode recusar por `safe.directory`; nesse caso h4 é `NOT_VERIFIED`, não `false`.
-
-## Comandos e resultado
-- `sh -n scripts/hum-01-collect.sh`: ok. `bun --no-env-file test tests/hum-01-collect.test.ts`: 15 pass (3 execuções seguidas). `bun --no-env-file run typecheck`: ok.
-- Suíte completa (com `flock`): 1ª execução 546 pass / 1 fail (ordem de `readdir` no meu teste; corrigido com `sort`); 2ª execução (antes do acréscimo): 547 pass / 0 fail. Após o acréscimo: 547 pass / 0 fail, typecheck ok.
+## Resultados
+- `sh -n`: ok. Teste do coletor: 35 pass / 0 fail. Typecheck: ok. Suíte completa sob `flock`: ver resposta ao coordenador.
 
 ## Não verificado
-- Nada rodou em Arch real, nem com `msb` ou `systemd` reais. Formato real de `msb list --format json` e nomes reais de processos de VMM são hipóteses [H].
-- `service doctor` e `f1-accept` (passos 2/3) só foram exercitados com `bun` de mentira. Que não escrevem no repositório é [I] (leitura de código); o coletor detecta escrita por `find -newer`.
-- Mascaramento é heurístico.
+- Nada em Arch real; formato real de `msb list`, de `systemctl show` e nomes de VMM são hipóteses [H]. As ferramentas dos passos 2/3 só foram exercitadas com `bun` de mentira. Que o cache do transpilador não escreve em `$HOME` é medição do revisor, não repetida aqui.
+- `git` com `safe.directory`; GETs contra serviço vivo; token maior que o corte.
 
-## Decisões para o coordenador
-1. Passos 2 e 3 ficam desligados por padrão (`--allow-token-format-read`): `service doctor` abre o arquivo de token local do Cockpit para validar formato (`src/service.ts:357`), o que fere "credencial só recebe stat". Se o operador aceitar essa leitura (conteúdo não exibido), basta o flag.
-2. Passos 5/6: reimplementados no coletor (opção a), sem extrair `vm-cli-audit` nem `auth-audit.sh`; cobertura de A3/A4 é só a parte de host.
-3. `scripts/cockpit` não é usado: ele faz `mkdir -p .cache/tmp` dentro do repositório compartilhado.
-4. Ganchos de teste por variável de ambiente: `HUM01_OS_RELEASE`, `HUM01_PROC`.
-
-## Próxima ação
-Revisão Opus; integração em `integration/next`; só então o operador roda HUM-01.
-
-MemAvailable: início 3260 MiB, fim 2809 MiB. Duração aproximada: 1 h.
+## Limites conhecidos
+- O manifesto não cobre `tools/runtime` (binário do bun); o coletor prefere o `bun` do PATH.
+- Nomes de variável e de flag aparecem na saída (por desenho).
