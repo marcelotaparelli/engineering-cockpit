@@ -13,9 +13,9 @@ Atualizado pelo coordenador a cada entrega verificável. Só entra aqui o que fo
 | --- | --- | --- | --- | --- | --- |
 | OPS-01 | Sonnet / medium | em execução (leva 1) | — | — | revisão Opus / high |
 | FND-04 | Sonnet / low | em execução (leva 1) | — | — | revisão Sonnet / medium |
-| INT-01a | Opus / high | em execução (leva 1) | — | — | conferência por amostra do coordenador |
-| DATA-01a | Opus / high | em execução (leva 1) | — | — | leitura integral do coordenador |
-| SEC-01a | Opus / high | brief pronto | — | — | abre na primeira vaga (antecipada, G2) |
+| INT-01a | Opus / high | **aceita; integrada (`int/ok-001`)** | `c4e592e`: `docs/reviews/auth-profiles-p0.md` (120 linhas), 13 achados (2 altos, 4 médios, 5 baixos, 2 informativos). Suíte da branch 618/618 e typecheck limpos, rodados pelo revisor em worktree destacado. Coordenador conferiu no código F1, F2 e F4: procedem [V] | — | correções exigidas viram tarefas da onda seguinte (a branch tem dono; não foi tocada) |
+| DATA-01a | Opus / high | **entregue; aceita com decisões; delta pedido** | `373c340`: ADR-0010 (299 linhas), 35 casos de teste numerados, medições em bancos temporários. Lido inteiro pelo coordenador; cerca conferida no código (`src/runtime-store.ts:285-292` exclui o próprio pid) | — | delta do autor (só modo frio) → integração; libera DATA-01b quando FND-03 integrar |
+| SEC-01a | Opus / high | **entregue; em correção (delta)** | `b68f848`: ADR-0011, 194 linhas, só documento; G0 limpo (2 arquivos próprios). Lido inteiro pelo coordenador | 3 achados do coordenador devolvidos ao autor: F1 alto (passo 7 não recusa diretório de dados novo já existente; a volta apagaria dados mais novos numa segunda tentativa), F2 médio (roteiro executa código da árvore compartilhada), F3 médio (ensaio com `msb` real e envio só por disciplina) | delta do autor → releitura do delta → integração; aprovação do operador antes de SEC-01b |
 | FND-03 | Sonnet / medium | aguardando | — | FND-04 integrada | brief na abertura |
 | PROV-05 | Sonnet / medium | aguardando vaga | — | — | leva 2 |
 | INT-02a | Opus / high | aguardando vaga | — | — | leva 2 |
@@ -38,6 +38,8 @@ Amostras em [capacity.log](capacity.log). Regra: FIRST-WAVE §7, sem teto fixo (
 | Momento | `MemAvailable` | Carga 1 min | Vagas de builder pela fórmula | Abertas |
 | --- | --- | --- | --- | --- |
 | antes da leva 1 | 3 288 MB | 0,05 | min(floor((3,21 − 1,2)/0,6), 4 − 1) = 3 | 2 builders + 2 de documento |
+| 4 agentes ativos | 3 269 MB | 0,33 | 3 | + SEC-01a (documento), por haver folga |
+| 5 agentes ativos, Chromium rodando | 2 925 MB | 0,85 | 2 | sem mudança |
 
 Disco livre na raiz: 804 MB [M]. É o recurso mais apertado: cada worktree de tarefa ocupa cerca de 24 MB (dependências por hard link). Não há PSI nesta VM (`/proc/pressure` ausente [V]); a pressão é lida por `MemAvailable` e carga.
 
@@ -48,14 +50,28 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 | --- | --- | --- | --- |
 | OPS-01 | 250 mil | — | — |
 | FND-04 | 80 mil | — | — |
-| INT-01a | 250 mil | — | — |
-| DATA-01a | 250 mil | — | — |
+| INT-01a | 250 mil | 183 551 | 13 min 29 s |
+| DATA-01a | 250 mil | 167 122 (execução; delta à parte) | 12 min 49 s |
+| SEC-01a | 250 mil | 137 559 (execução; delta à parte) | 10 min 9 s |
 
 ## Integração
 | Marca | Commit | Conteúdo | Gate |
 | --- | --- | --- | --- |
-| `int/ok-000` | (este commit) | plano + briefs da leva 1; só documentos | G0; `artifact --check` PASS |
+| `int/ok-000` | `b571f26` | plano + briefs da leva 1; só documentos | G0; `artifact --check` PASS |
+| `int/ok-001` | (merge de `task/INT-01a-auth-review`) | `docs/reviews/auth-profiles-p0.md` + handoff; só documentos | G0 limpo (2 arquivos próprios); `artifact --check` PASS |
 
 ## Bloqueios e pendências do operador
 - DH-16 (uma leitura dentro de VM, HUM-01b): continua aberta.
 - Aprovação do ADR-0011 (SEC-01a) antes de SEC-01b.
+
+## Decisões do coordenador nesta onda (reversíveis pelo operador)
+| # | Decisão | Motivo | Efeito |
+| --- | --- | --- | --- |
+| C1 | **Backup só em modo frio nesta onda** (`--live` adiado) | Medido pelo autor do ADR-0010: a cópia com o serviço vivo faz commits do Cockpit falharem com `SQLITE_BUSY` (o serviço usa `busy_timeout` 0). A propriedade da onda é não poder quebrar nada que roda; o uso que justifica a ferramenta agora é com o serviço parado | **Muda o aceite da ficha DATA-01b:** "backup durante escrita concorrente" sai; fica "backup com processo segurando o banco é recusado". `--live` volta quando o serviço ganhar `busy_timeout` (lote seguinte) |
+| C2 | `digest.key` (chave HMAC) entra no backup | Sem ela a restauração não reproduz o estado; fica com a mesma proteção dos bancos (0600 em 0700, fora de árvore Git) | O operador pode vetar antes do primeiro uso real |
+| C3 | `cockpit-<mode>.sqlite` fora do backup | É cache de descoberta, apagado e regravado a cada descoberta (`src/discovery.ts:45`) | — |
+| C4 | Quatro leituras de host acrescentadas ao coletor de OPS-01 | Lacunas apontadas pelo ADR-0011: diretório de dados em uso, caminho e dono de `bun` e `msb`, `$HOME` como árvore Git, origens dos volumes dos launchers | Todas somente leitura, no host; visíveis no `--print` |
+
+## Achados que viram trabalho da onda seguinte
+- **`feat/auth-profiles-p0` não pode ser ligada como está** (INT-01a): VM Codex com conta de chave de API é aceita como autenticada (F1, `src/auth-gate.ts:283-288`, `src/codex-adapter.ts:218`); no Claude o método só é conferido no handshake e `apiKeySource` do `init` é descartado (F2). Confirma a necessidade da guarda de cobrança no núcleo (DA-19, SEC-06). Integrar **desligada** é possível com ressalvas (textos e respostas HTTP mudam; faltam testes do modo desligado).
+- A emenda do ADR-0010 para `registry.sqlite` é precondição de ligar perfis (senão todo backup passa a ser recusado).
