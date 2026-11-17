@@ -5,7 +5,7 @@
 | Risco | R3 (dados do operador) |
 | Modelo / effort | Sonnet / high · sessão nova |
 | Contexto | sem `/compact` no meio de um passo. Se o contexto ficar longo, pare **num marco verde commitado** com o handoff atualizado: uma sessão nova continua dali (é o equivalente permitido de `/compact`) |
-| Base / branch / worktree | `int/ok-009` · `task/DATA-01b-backup` · `/worktrees/ck-DATA-01b` |
+| Base / branch / worktree | `int/ok-010` (depois de FND-03) · `task/DATA-01b-backup` · `/worktrees/ck-DATA-01b` |
 | Arquivos próprios | `src/backup.ts`, `scripts/backup.ts`, `tests/backup*.test.ts` (novos); `docs/runbook.md` (**só** uma seção nova no fim); `docs/evidence/backup-ensaio-2026-11-17.md` (novo) |
 | Teto de tokens | 600 mil (limite, não meta) |
 | Revisão | Opus / high + rodada adversarial (três hipóteses de perda de dados tentadas com teste) + delta |

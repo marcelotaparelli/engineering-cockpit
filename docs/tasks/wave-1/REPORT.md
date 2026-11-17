@@ -21,7 +21,7 @@ Atualizado pelo coordenador a cada entrega verificável. Só entra aqui o que fo
 | INT-02a | Opus / high | **aceita; integrada (`int/ok-004`)** | `8ecf3c6`: `docs/reviews/vm-manager.md` (122 linhas), 13 achados (1 alto, 4 médios, 5 baixos, 3 informativos). Suíte da branch 547/547 e typecheck limpos, em worktree destacado. `merge-tree`: só `docs/artifact.sha256` conflita. Coordenador conferiu no código V1, V2 e V3: procedem [V] | — | correções exigidas viram tarefas da onda seguinte (a branch tem dono; não foi tocada) |
 | FND-01 | Haiku / medium | **aceita; integrada (`int/ok-005`)** | `e282e93` + delta `763cbf1`: `CLAUDE.md` (64 linhas), `AGENTS.md` (38), quatro papéis em `.claude/agents/`, dois modelos e `METRICS.md`. Lidos inteiros pelo coordenador; delta relido (edições aplicadas como pedidas); G0 limpo | — | as regras passam a valer para os agentes das próximas tarefas |
 | ORCH-01a | Sonnet / high → arbitragem Opus / high | **aceita; integrada (`int/ok-008`); fronteira ratificada com ajustes** | `ea9754b`: `docs/reviews/autopilot-1.md`, 12 achados (1 alto, 4 médios). Suíte da branch 637/637 em worktree destacado; `merge-tree` sem conflito. Coordenador conferiu no código O1, O2 e O6: procedem [V]. Escalonamento previsto na ficha (achado alto e fronteira contestada): [reviews/ORCH-01a-arbitragem.md](reviews/ORCH-01a-arbitragem.md) | — | a branch não será integrada (DH-01). Extrair agora só `sample()` (~70 linhas, por OBS-01); ~190 linhas com ORCH-01; REL-01 é precondição de cliente automático |
-| FND-04b | Sonnet / low | **retomada** depois de parar bloqueada | 1ª tentativa: sem mudança e sem commit; a trava ficou com as execuções longas de outros agentes (`flock` não atende por ordem de chegada). Sinal [M]: de 2 execuções sob carga, 1 falhou, numa espera de 2 000 ms depois de um Enter, **não** na espera de 6 s do login | hipótese do brief (espera do login) provavelmente errada | lotes menores (3 falhas ou 10 execuções antes; 15 depois; 5 sem carga), com a trava livre |
+| FND-04b | Sonnet / low | **encerrada: não reproduzido; nenhuma mudança de código** (`int/ok-009`, só o handoff) | `b4376e5`. Sob carga de 4 laços de CPU dentro da trava: 12 execuções, 11 verdes, 1 falha [M], numa espera de 2 000 ms depois de um Enter (não na espera de 6 s do login); não se repetiu em 10 seguidas. `merge-tree` contra as duas branches: conflito só em `docs/artifact.sha256`. Nenhum laço de carga vivo ao fim | causa não estabelecida | nada a corrigir sem reprodução. Se a espera de 2 000 ms falhar num gate, o log do gate é a evidência e abre tarefa própria |
 | DATA-01b | Sonnet / high | aguardando | — | DATA-01a aceita; FND-03 integrada | leva 3 |
 | HUM-01 | operador | aguardando | — | OPS-01 revisada e integrada | operador roda o coletor no Arch |
 
@@ -52,7 +52,7 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 | OPS-01 (Sonnet, rodadas 1 e 2) | 250 mil | **265 530 (acima do teto em 6 %)** | 20 min 4 s + 30 min 58 s |
 | OPS-01, revisão Opus (rodadas 1 e 2) | 80 mil por rodada | **238 134 (162 364 + 75 770)** | 11 min 5 s + 7 min 3 s |
 | FND-03 | 250 mil | 80 933 | 26 min 22 s (seis gates reais) |
-| FND-04b (1ª tentativa) | 80 mil | 65 921 | 22 min 44 s (quase todo em fila) |
+| FND-04b (duas tentativas) | 80 mil | a segunda ainda sem total informado; 65 921 na primeira | 22 min 44 s na primeira (quase todo em fila) |
 | PROV-05 | 250 mil | 124 393 (execução + delta + correções) | 21 min 18 s |
 | PROV-05, revisão | 80 mil | 69 367 | 1 min 41 s |
 | FND-04, revisão | 80 mil | 55 337 | 20 min 28 s (30 execuções com Chromium) |
@@ -77,6 +77,7 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 | `int/ok-006` | cd31d8b | PROV-05: `scripts/cli-contract.ts`, `fixtures/contract/**`, documento; manifesto regenerado pelo integrador | **gate hermético PASS** no ensaio de merge ([gates/int-ok-006-report.md](gates/int-ok-006-report.md)): typecheck, suíte 532/0, E4, quatro verificações com Chromium (23/23, 23/23, 12/12, 52/52), manifesto. 379 s com espera de trava; menor `MemAvailable` 2 252 MB |
 | `int/ok-007` | 674a01a | FND-04: `scripts/brand-visual-check.ts`, `tests/frontend.test.ts`; manifesto regenerado | **gate hermético PASS** ([gates/int-ok-007-report.md](gates/int-ok-007-report.md)): mesmos passos, suíte 532/0. 235 s; menor `MemAvailable` 2 227 MB |
 | `int/ok-008` | d427780 | ORCH-01a: `docs/reviews/autopilot-1.md` + handoff; só documentos | G0 limpo; `artifact --check` PASS |
+| `int/ok-009` | ac2a1c9 | FND-04b: só `docs/tasks/FND-04b.handoff.md` | G0 limpo; `artifact --check` PASS |
 
 ## Bloqueios e pendências do operador
 - DH-16 (uma leitura dentro de VM, HUM-01b): continua aberta.
