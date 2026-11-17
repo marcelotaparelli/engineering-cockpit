@@ -1,38 +1,42 @@
 # FND-03 — handoff
 
-**Estado:** bloqueado (parcial): gate e testes prontos; prova das cinco execuções NÃO feita. Parei na execução 1, como o brief manda.
+**Estado:** pronto para revisão.
 
 ## O que foi feito
-- `scripts/gate.sh` (bash): `--task` / `--integration`, `--out DIR`; fila por `flock` em `/worktrees/.ck-gate.lock` (padrão quando `/worktrees` existe; senão `${TMPDIR:-/tmp}/ck-gate-<uid>.lock`; troca por `GATE_LOCK`); avisa que espera e registra a espera.
-- Mede: duração, espera da trava, menor `MemAvailable` (amostra a cada 2 s), carga no início/fim, zumbis de Chromium, commit, árvore suja. Grava `gate-result.json` e `gate-result.md` ao lado do `report.json` do aceite e imprime resumo de uma tela.
-- Resultado derivado dos passos de `report.json`; `--task` ignora só o passo `artifact`; vermelho com menor MemAvailable < 400 MB vira NOT_VERIFIED (2). Códigos 0/1/2.
-- Não alterei `scripts/f1-acceptance.ts` nem nenhum arquivo proibido.
-- `tests/gate.test.ts`: aceite falso por `GATE_TEST_ACCEPT_CMD`, memória por `GATE_TEST_MEMINFO`, processos por `GATE_TEST_PROCS`.
+- `scripts/gate.sh` (bash): `--task` / `--integration`, `--out DIR`; fila por `flock` em `/worktrees/.ck-gate.lock` (`GATE_LOCK` troca; fora daqui `${TMPDIR:-/tmp}/ck-gate-<uid>.lock`); avisa que espera e registra a espera.
+- Mede: duração, espera da trava, menor `MemAvailable` (amostra a cada 2 s), carga ini/fim, zumbis de Chromium, total de zumbis, `pid_max`, razão, commit, árvore suja. Grava `gate-result.json`/`.md` ao lado do `report.json`; resumo de uma tela. Aviso de uma linha se zumbis > 60 % de `pid_max` (só leitura; não muda o código de saída).
+- Resultado vem dos passos de `report.json`; `--task` ignora só o `artifact`; vermelho com menor MemAvailable < 400 MB vira NOT_VERIFIED (2). Códigos 0/1/2.
+- `tests/gate.test.ts` com aceite falso (`GATE_TEST_ACCEPT_CMD`), memória (`GATE_TEST_MEMINFO`), processos (`GATE_TEST_PROCS`), `pid_max` (`GATE_TEST_PIDMAX`).
+- Nenhum arquivo proibido tocado.
 
 ## Comandos e resultado
-- `bun --no-env-file test tests/gate.test.ts`: 9 pass / 0 fail [V].
-- `bun --no-env-file run typecheck`: limpo [V].
-- `scripts/gate.sh --integration --out .cache/gate-runs/run-1` (execução real 1): FAIL, exit 1. Sete passos PASS; passo `artifact` FAIL (`artifact_manifest_mismatch`). Log: `docs/evidence/gate-2026-11-17/run-1/artifact.log`.
+- `bun --no-env-file test tests/gate.test.ts`: 10 pass / 0 fail [V]. Typecheck limpo [V].
+- `--integration` na execução 1: FAIL só no `artifact` (`artifact_manifest_mismatch`): `src/artifact.ts` inclui `scripts/` e `tests/` e os arquivos novos não estão no manifesto da base. Evidência de por que o modo tarefa existe: `docs/evidence/gate-2026-11-17/integration-1-manifest-fail/`. Os 7 outros passos PASS (252 s, espera 8 s, min 2192 MB, carga 0,82/0,22, 877 zumbis de Chromium).
+- Cinco execuções reais consecutivas em `--task` (commit `b38385b`, árvore limpa), todas exit 0, uma trava por execução; `artifact` aparece como IGNORED(FAIL) pelo motivo acima:
 
-| # | Resultado | Duração | Espera trava | Min MemAvailable | Carga 1 min (ini/fim) |
-| --- | --- | --- | --- | --- | --- |
-| 1 | FAIL (artifact) | 252 s | 8 s | 2192 MB | 0,82 / 0,22 |
-| 2-5 | não executadas | | | | |
+| # | Resultado | Duração | Espera trava | Min MemAvailable | Carga 1 min (ini/fim) | Zumbis Chromium / total ao fim |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | PASS | 255 s | 66 s | 2182 MB | 1,05 / 2,31 | 934 / 1019 |
+| 2 | PASS | 256 s | 164 s | 2204 MB | 0,94 / 0,65 | 991 / 1106 |
+| 3 | PASS | 255 s | 0 s | 2180 MB | 0,60 / 0,26 | 1042 / 1176 |
+| 4 | PASS | 255 s | 0 s | 2182 MB | 0,24 / 0,34 | 1095 / 1247 |
+| 5 | PASS | 255 s | 0 s | 2184 MB | 0,34 / 0,48 | 1144 / 1314 |
 
-Zumbis de Chromium ao fim da execução 1: 877 [M].
-
-## Causa da falha (leitura de código [V], não é teste intermitente)
-`src/artifact.ts` linha 19 inclui `scripts/` e `tests/` no manifesto. `scripts/gate.sh` e `tests/gate.test.ts` são arquivos novos desta tarefa e não existem em `docs/artifact.sha256` (base `int/ok-008`, que só o integrador regenera). Logo `--integration` não pode dar verde numa branch que adiciona arquivos nesses diretórios, sem eu mexer no manifesto (proibido). Não reexecutei (regra do brief).
+`pid_max` 4096; razão final 0,321; sem aviso de 60 %. Cada gate deixa cerca de 65 a 70 zumbis (Chromium) [M]: em torno de 16 execuções até o aviso, cerca de 29 até lotar a tabela [I].
 
 ## Não verificado
-Cinco execuções verdes em `--integration`; `--task` com aceite real; efeito de a trava ser a mesma sob disputa real com outro agente (testado só com dois gates de teste e a execução 1 que esperou 8 s).
+- `--integration` verde com os arquivos novos: fica com o coordenador, no ensaio de merge com o manifesto regenerado.
+- Gate com o aviso de 60 % em máquina real (só em teste com leituras substituídas).
 
-## Bloqueios / decisão do coordenador
-Escolher: (a) provar as cinco em `--task` na minha branch (artifact ignorado) e deixar `--integration` ser provado pelo integrador após regenerar o manifesto; ou (b) integrar a branch, regenerar o manifesto e rodar as cinco em `--integration` nela. Também: 877 zumbis de Chromium numa única execução sugerem acúmulo na VM (fora de escopo).
+## Bloqueios
+Nenhum.
 
 ## Próxima ação
-Coordenador decide (a) ou (b); executar as cinco, uma trava por execução.
+Revisão; integrador regenera o manifesto e roda `--integration`. Tarefa à parte: recolher zumbis de Chromium (init não os recolhe).
+
+## Dúvidas
+Nenhuma.
 
 ## Medidas
-- `MemAvailable` início 2878 MB · fim 2985 MB (execução 1).
-- Tokens: não medido. Duração da tarefa: cerca de 25 min.
+- `MemAvailable` ini/fim: 2878/2985 MB (execução integration), 2872/2884 MB (task 1), 2936/2967 MB (task 5).
+- Tokens: não medido. Duração da tarefa: cerca de 1 h 10 min.

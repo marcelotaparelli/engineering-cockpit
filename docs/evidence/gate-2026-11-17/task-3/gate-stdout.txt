@@ -1,0 +1,19 @@
+gate: mode=task out=/worktrees/ck-FND-03/.cache/gate-runs/task-3 MemAvailable=2952 MB load1=0.60
+
+== gate task ==
+  PASS           typecheck
+  PASS           suite
+  PASS           e4-drill
+  PASS           visual-check
+  PASS           brand-visual-check
+  PASS           f1-visual-check
+  PASS           f1-browser-acceptance
+  IGNORED(FAIL)  artifact
+result:   PASS (exit 0) - all steps pass
+duration: 255 s run + 0 s lock wait = 255 s
+memory:   MemAvailable MB start=2952 min=2180 end=2941
+load1:    start=0.60 end=0.26   chromium zombies: 1042
+zombies:  total=1176 pid_max=4096 ratio=0.287
+commit:   b38385b (tree dirty: false)
+files:    /worktrees/ck-FND-03/.cache/gate-runs/task-3/gate-result.json  /worktrees/ck-FND-03/.cache/gate-runs/task-3/report.md
+exit=0
