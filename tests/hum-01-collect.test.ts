@@ -19,7 +19,7 @@ afterAll(async () => { await rm(work, { recursive: true, force: true }); });
 const source = await readFile(SCRIPT, "utf8");
 const codeLines = source.split("\n").filter(line => !/^\s*#/.test(line)).map(line => line.replace(/\s#\s.*$/, ""));
 
-const CLOSED_SET = ["systemctl", "msb", "nproc", "grep", "sed", "cut", "head", "sort", "cat", "ps", "stat", "find", "systemd-cgls", "timeout", "sha256sum", "id", "uname", "date", "dirname", "mkdir"];
+const CLOSED_SET = ["systemctl", "msb", "nproc", "grep", "sed", "cut", "head", "sort", "cat", "ps", "stat", "find", "systemd-cgls", "timeout", "sha256sum", "id", "uname", "date", "dirname", "mkdir", "realpath", "git"];
 
 async function sh(args: string[], env: Record<string, string>, cwd = work) {
   const child = Bun.spawn(["/bin/sh", SCRIPT, ...args], { cwd, env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
@@ -52,8 +52,10 @@ async function archFixture(name: string) {
   });
   await mkdir(join(home, ".codex"), { recursive: true }); await mkdir(join(home, "sandboxes", "agent"), { recursive: true });
   await writeFile(join(home, ".codex", "auth.json"), SENTINEL, { mode: 0o600 });
-  await writeFile(join(home, ".claude-note"), "x");
-  await writeFile(join(home, "sandboxes", "agent", "codex-sandbox.sh"), `#!/bin/sh\nexport OPENAI_API_KEY=${SENTINEL}\nmsb -e BAR=hello --volume /a:/b run x\nCODEX_HOME=/data/codex\n`, { mode: 0o755 });
+  await mkdir(join(home, ".config", "engineering-cockpit"), { recursive: true });
+  await writeFile(join(home, ".config", "engineering-cockpit", "cockpit.env"), `COCKPIT_DATA_DIR=/srv/cockpit-data\nexport COCKPIT_LOCAL_TOKEN_FILE=${SENTINEL}\nOTHER_SECRET=${SENTINEL}\n`, { mode: 0o600 });
+  await writeFile(join(home, ".config", "engineering-cockpit", "token"), SENTINEL, { mode: 0o600 });
+  await writeFile(join(home, "sandboxes", "agent", "codex-sandbox.sh"), `#!/bin/sh\nexport OPENAI_API_KEY=${SENTINEL}\nmsb -e BAR=hello --volume /a:/b -v $HOME/.config/foo:/c --mount type=bind,src=/m/n,dst=/d run x\nCODEX_HOME=/data/codex\n`, { mode: 0o755 });
   await mkdir(join(repo, "tools", "runtime", "node_modules", ".bin"), { recursive: true }); await mkdir(join(repo, "scripts"), { recursive: true });
   await writeFile(join(repo, ".bun-version"), "1.4.4\n");
   await writeFile(join(repo, "tools", "runtime", "node_modules", ".bin", "bun"), fake(`printf '%s\\n' "bun $*" >> '${log}'\n[ "$1" = "--version" ] && { echo 1.4.4; exit 0; }\necho "tool output; credential_in_process PASS"\n[ "$3" = real-readonly ] && exit 2\nexit 0`), { mode: 0o755 });
@@ -81,7 +83,9 @@ describe("static", () => {
   test("every command given to the runner belongs to the closed set (or is the pinned bun)", () => {
     const calls = codeLines.map(line => /^\s*(?:if )?x\s+\S+\s+(\S+)/.exec(line)?.[1]?.replace(/;$/, "")).filter((value): value is string => Boolean(value));
     expect(calls.length).toBeGreaterThan(10);
-    for (const command of calls) expect(command === '"$BUN"' || CLOSED_SET.includes(command)).toBe(true);
+    for (const command of calls) expect(command === '"$BUN"' || command === '"$_p"' || CLOSED_SET.includes(command)).toBe(true);
+    for (const line of codeLines.filter(l => /x \S+ "\$_p"/.test(l))) expect(line).toMatch(/"\$_p" --version$/);
+    for (const line of codeLines.filter(l => /x \S+ git /.test(l))) expect(line).toMatch(/git -C "\$HOME_DIR" rev-parse --is-inside-work-tree;/);
     // only `show` is ever given to systemctl; only --version, --help and `list --format json` to msb
     for (const line of codeLines.filter(l => /\bsystemctl\s+--user\b/.test(l))) expect(line).toMatch(/systemctl --user show /);
     const msb = codeLines.filter(l => /x \S+ msb /.test(l)).map(l => /x \S+ msb (.*?);/.exec(l)?.[1]);
@@ -142,7 +146,7 @@ describe("outside an Arch host (this VM): criterion 5", () => {
     const result = await sh(["--out", join(root, "out")], { PATH: "/usr/bin:/bin", HOME: root, HUM01_OS_RELEASE: osr });
     expect(result.code).toBe(2);
     const rows = (await readFile(join(root, "out", "status.tsv"), "utf8")).trim().split("\n").map(line => line.split("\t"));
-    expect(rows.map(row => row[0])).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+    expect(rows.map(row => row[0])).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "h1", "h3", "h4", "h5"]);
     expect(rows.every(row => row[1] === "NOT_VERIFIED")).toBe(true);
     expect(await readFile(join(root, "out", "REPORT.md"), "utf8")).not.toContain("PASS");
     expect(await readFile(join(root, "out", "MANIFEST.sha256"), "utf8")).toContain("REPORT.md");
@@ -172,7 +176,16 @@ describe("stand-in Arch host", () => {
     const out = join(f.root, "out");
     const result = await sh(["--repo", f.repo, "--out", out], f.env);
     const rows = Object.fromEntries((await readFile(join(out, "status.tsv"), "utf8")).trim().split("\n").map(line => { const c = line.split("\t"); return [c[0]!, c[1]!]; }));
-    expect(rows).toMatchObject({ "1": "OBSERVED", "2": "NOT_VERIFIED", "3": "NOT_VERIFIED", "4": "OBSERVED", "5": "OBSERVED", "6": "OBSERVED", "7": "OBSERVED", "8": "OBSERVED" });
+    expect(rows).toMatchObject({ "1": "OBSERVED", "2": "NOT_VERIFIED", "3": "NOT_VERIFIED", "4": "OBSERVED", "5": "OBSERVED", "6": "OBSERVED", "7": "OBSERVED", "8": "OBSERVED", h1: "OBSERVED", h3: "OBSERVED", h4: "OBSERVED", h5: "OBSERVED" });
+    expect(await readFile(join(out, "h1-data-dir.txt"), "utf8")).toBe("COCKPIT_DATA_DIR=/srv/cockpit-data\n");
+    const names = await readFile(join(out, "h1-env-key-names.txt"), "utf8");
+    expect(names).toContain("OTHER_SECRET="); expect(names).not.toContain("SENTINEL");
+    expect(await readFile(join(out, "h1-token-stat.txt"), "utf8")).toMatch(/regular file 600 /);
+    expect(await readFile(join(out, "h3-resolve.txt"), "utf8")).toMatch(/== msb at (\S+)\nroot 755 \1\n\1\nroot 755 \1\nmsb 0\.3\.0/);
+    expect(await readFile(join(out, "h4-home-git.txt"), "utf8")).toContain("false");
+    const vols = await readFile(join(out, "h5-volume-sources.txt"), "utf8");
+    expect(vols).toContain("/a"); expect(vols).toContain("$HOME/.config/foo"); expect(vols).toContain("src=/m/n");
+    expect(await readFile(join(out, "h5-local-or-config.txt"), "utf8")).toContain(".config");
     expect(result.code).toBe(2);
     const all = (await Promise.all((await readdir(out)).filter(n => !n.startsWith(".")).map(n => readFile(join(out, n), "utf8").catch(() => "")))).join("\n") + result.stdout + result.stderr;
     expect(all).not.toContain("SENTINEL");
@@ -187,9 +200,10 @@ describe("stand-in Arch host", () => {
     const calls = (await readFile(f.log, "utf8")).split("\n").filter(Boolean);
     expect(calls.filter(c => c.includes("VIOLATION"))).toEqual([]);
     expect(calls.filter(c => c.startsWith("systemctl")).every(c => c.startsWith("systemctl --user show "))).toBe(true);
-    expect(calls.filter(c => c.startsWith("msb")).sort()).toEqual(["msb --help", "msb --version", "msb list --format json"]);
+    expect(calls.filter(c => c.startsWith("msb")).sort()).toEqual(["msb --help", "msb --version", "msb --version", "msb list --format json"]);
+    expect(calls.filter(c => c.startsWith("git"))).toEqual([`git -C ${f.home} rev-parse --is-inside-work-tree`]);
     // no tool except stat/find is ever handed a credential path
-    expect(calls.map(c => c.replace(/^timeout \d+ /, "")).filter(c => /\/(auth\.json|\.credentials\.json|oauth-token)(\s|$)/.test(c) && !/^stat\b/.test(c))).toEqual([]);
+    expect(calls.map(c => c.replace(/^timeout \d+ /, "")).filter(c => /\/(auth\.json|\.credentials\.json|oauth-token|token)(\s|$)/.test(c) && !/^stat\b/.test(c))).toEqual([]);
     expect(calls.some(c => c.startsWith("bun"))).toBe(false);
   });
   test("a VM name list without any recognisable field, or no running VM, leaves steps 4/8 NOT_VERIFIED", async () => {
@@ -203,7 +217,7 @@ describe("stand-in Arch host", () => {
   test("steps 2 and 3 only with --allow-token-format-read; bun is called directly; nothing is written in the repo", async () => {
     const f = await archFixture("arch-bun");
     const out = join(f.root, "out");
-    const before = await readdir(f.repo, { recursive: true });
+    const before = (await readdir(f.repo, { recursive: true })).sort();
     const result = await sh(["--repo", f.repo, "--out", out, "--allow-token-format-read"], f.env);
     const rows = Object.fromEntries((await readFile(join(out, "status.tsv"), "utf8")).trim().split("\n").map(line => { const c = line.split("\t"); return [c[0]!, c[1]!]; }));
     expect(rows["2"]).toBe("OBSERVED");
@@ -214,7 +228,7 @@ describe("stand-in Arch host", () => {
     expect(calls).toContain("bun --no-env-file scripts/service.ts doctor");
     expect(calls).toContain(`bun --no-env-file scripts/f1-acceptance.ts real-readonly ${out}/f1-real-readonly`);
     expect(calls.some(c => c.includes("with-login"))).toBe(false);
-    expect(await readdir(f.repo, { recursive: true })).toEqual(before);
+    expect((await readdir(f.repo, { recursive: true })).sort()).toEqual(before);
   });
   test("a write inside the repo is detected as FAIL", async () => {
     const f = await archFixture("arch-dirty");

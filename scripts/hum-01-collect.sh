@@ -14,7 +14,7 @@
 #
 # Closed set of external commands: systemctl (show only), msb (--version, --help, list --format json), nproc, grep, sed, cut,
 # head, sort, cat (ONLY of /proc/pressure/*), ps, stat, find (no action flags), systemd-cgls, timeout, sha256sum (ONLY inside
-# the output directory, for MANIFEST.sha256), id, uname, date, dirname, mkdir (only the output directory), and, when
+# the output directory, for MANIFEST.sha256), id, uname, date, dirname, mkdir (only the output directory), realpath, git (only `-C $HOME rev-parse --is-inside-work-tree`), and, when
 # --allow-token-format-read is given, the pinned bun running scripts/service.ts and scripts/f1-acceptance.ts of --repo.
 # Steps 2 and 3 are off by default: the Cockpit's `service doctor` validates the format of its own local token file, which means
 # opening it (content not printed). Criterion "credentials only get stat" wins; the operator opts in explicitly.
@@ -271,6 +271,75 @@ if need 8 ps; then
     elif [ "$_a" -ne 0 ]; then status 8 NOT_VERIFIED "ps_failed"
     elif [ "$(grep -c . "$OUT/step8-vmm.txt")" -le 1 ]; then status 8 NOT_VERIFIED "no_vmm_process_matched_the_known_names"
     else status 8 OBSERVED "VMM processes: pid, rss, elapsed, command name (no arguments)"; fi
+  fi
+fi
+
+# ----------------------------------------------------------------------------------------- extra reads for the install design
+heading 'step h1 - data directory in use: only the COCKPIT_DATA_DIR line of cockpit.env, and the NAMES of its other keys (ADR-0011 H1, partial)'
+ENV_FILE=$HOME_DIR/.config/engineering-cockpit/cockpit.env
+TOKEN_FILE=$HOME_DIR/.config/engineering-cockpit/token
+if need h1 grep stat; then
+  if [ "$PRINT" = no ] && [ ! -f "$ENV_FILE" ]; then status h1 NOT_VERIFIED env_file_absent
+  else
+    FILTER=f_mask
+    x h1-data-dir.txt grep -E '^(export[[:space:]]+)?COCKPIT_DATA_DIR=' "$ENV_FILE"; _a=$?
+    x h1-env-key-names.txt grep -o -E '^(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=' "$ENV_FILE"
+    if [ "$PRINT" = yes ] || [ -e "$TOKEN_FILE" ] || [ -L "$TOKEN_FILE" ]; then x h1-token-stat.txt stat -c '%F %a %U:%G %s bytes %y %n' -- "$TOKEN_FILE"; else note h1-token-stat.txt "absent $TOKEN_FILE"; fi
+    case $_a in 0) status h1 OBSERVED "COCKPIT_DATA_DIR line recorded; other keys: names only; token file: stat only" ;; 1) status h1 OBSERVED "COCKPIT_DATA_DIR not set in cockpit.env (key names recorded)" ;; *) status h1 NOT_VERIFIED "env_file_unreadable" ;; esac
+  fi
+fi
+
+heading 'step h3 - where bun and msb come from: path, owner and mode of the file and of its resolved target; only --version is executed (ADR-0011 H3)'
+if need h3 stat realpath; then
+  _any=0
+  for _n in bun msb; do
+    _p=$(command -v "$_n" 2>/dev/null || true)
+    if [ "$PRINT" = yes ]; then _p="PATH_OF_$_n"; fi
+    if [ -z "$_p" ]; then note h3-resolve.txt "$_n: not found on PATH"; continue; fi
+    _any=1
+    note h3-resolve.txt "== $_n at $_p"
+    x h3-resolve.txt stat -c '%U %a %n' -- "$_p"
+    x h3-resolve.txt realpath -- "$_p"
+    if [ "$PRINT" = no ]; then _t=$(realpath -- "$_p" 2>/dev/null || true); [ -n "$_t" ] && x h3-resolve.txt stat -c '%U %a %n' -- "$_t"; else x h3-resolve.txt stat -c '%U %a %n' -- "RESOLVED_TARGET_OF_$_n"; fi
+    x h3-resolve.txt "$_p" --version
+  done
+  if [ "$PRINT" = yes ]; then :
+  elif [ "$_any" -eq 1 ]; then status h3 OBSERVED "bun/msb path, owner, mode and resolved target recorded (absent ones noted)"
+  else status h3 NOT_VERIFIED "neither_bun_nor_msb_on_path"; fi
+fi
+
+heading 'step h4 - is HOME inside a Git work tree (yes or no only) (ADR-0011 H4)'
+if need h4 git; then
+  FILTER=f_mask
+  x h4-home-git.txt git -C "$HOME_DIR" rev-parse --is-inside-work-tree; _a=$?
+  if [ "$PRINT" = yes ]; then :
+  elif [ "$_a" -eq 0 ]; then status h4 OBSERVED "home_inside_work_tree=$(head -n 1 "$OUT/h4-home-git.txt")"
+  elif grep -q 'not a git repository' "$OUT/h4-home-git.txt.err" 2>/dev/null; then note h4-home-git.txt false; status h4 OBSERVED "home_inside_work_tree=false"
+  else status h4 NOT_VERIFIED "git_failed_for_another_reason_exit_$_a"; fi
+fi
+
+heading 'step h5 - host source paths of the volumes the launchers mount (text only, nothing executed) (ADR-0011 H5)'
+f_volsrc() { grep -o -E -- '(--volume|-v|--mount)[= ]+["'"'"']?[^: "'"'"']+' | sed -E 's/^(--volume|-v|--mount)[= ]+["'"'"']?//' | f_mask; }
+f_mountsrc() { grep -o -E -- '(src|source)=[^, "'"'"']+' | f_mask; }
+if need h5 grep; then
+  _found=0
+  if [ "$PRINT" = yes ]; then _list='LAUNCHER'; else _list="$HOME_DIR/sandboxes/agent/*sandbox*.sh $HOME_DIR/bin/*sandbox*.sh $HOME_DIR/.local/bin/*sandbox*.sh"; fi
+  for _l in $_list; do
+    if [ "$PRINT" = no ]; then [ -f "$_l" ] || continue; fi
+    _found=1
+    note h5-volume-sources.txt "== $_l"
+    FILTER=f_volsrc
+    x h5-volume-sources.txt grep -E -- '--volume|-v |--mount' "$_l"
+    FILTER=f_mountsrc
+    x h5-volume-sources.txt grep -E -- '--mount' "$_l"
+    FILTER=f_mask
+  done
+  if [ "$PRINT" = yes ]; then x h5-local-or-config.txt grep -n -E '[.]local|[.]config' '<output>/h5-volume-sources.txt'
+  elif [ "$_found" -eq 0 ]; then status h5 NOT_VERIFIED "no_launcher_found"
+  else
+    x h5-local-or-config.txt grep -n -E '[.]local|[.]config' "$OUT/h5-volume-sources.txt"
+    if [ -s "$OUT/h5-local-or-config.txt" ]; then _m=yes; else _m=no; fi
+    status h5 OBSERVED "volume sources recorded; a source mentioning .local or .config: $_m"
   fi
 fi
 
