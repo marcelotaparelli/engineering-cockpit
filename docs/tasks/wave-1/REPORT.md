@@ -1,5 +1,7 @@
 # Onda 1 (Lote 0) — relatório consolidado
 
+**Onda encerrada em 2026-11-17. Fechamento, riscos residuais e decisões humanas: [LOTE-0-FECHAMENTO.md](LOTE-0-FECHAMENTO.md).**
+
 Atualizado pelo coordenador a cada entrega verificável. Só entra aqui o que foi executado; o resto é dito como pendente.
 
 ## Base
@@ -22,7 +24,7 @@ Atualizado pelo coordenador a cada entrega verificável. Só entra aqui o que fo
 | FND-01 | Haiku / medium | **aceita; integrada (`int/ok-005`)** | `e282e93` + delta `763cbf1`: `CLAUDE.md` (64 linhas), `AGENTS.md` (38), quatro papéis em `.claude/agents/`, dois modelos e `METRICS.md`. Lidos inteiros pelo coordenador; delta relido (edições aplicadas como pedidas); G0 limpo | — | as regras passam a valer para os agentes das próximas tarefas |
 | ORCH-01a | Sonnet / high → arbitragem Opus / high | **aceita; integrada (`int/ok-008`); fronteira ratificada com ajustes** | `ea9754b`: `docs/reviews/autopilot-1.md`, 12 achados (1 alto, 4 médios). Suíte da branch 637/637 em worktree destacado; `merge-tree` sem conflito. Coordenador conferiu no código O1, O2 e O6: procedem [V]. Escalonamento previsto na ficha (achado alto e fronteira contestada): [reviews/ORCH-01a-arbitragem.md](reviews/ORCH-01a-arbitragem.md) | — | a branch não será integrada (DH-01). Extrair agora só `sample()` (~70 linhas, por OBS-01); ~190 linhas com ORCH-01; REL-01 é precondição de cliente automático |
 | FND-04b | Sonnet / low | **encerrada: não reproduzido; nenhuma mudança de código** (`int/ok-009`, só o handoff) | `b4376e5`. Sob carga de 4 laços de CPU dentro da trava: 12 execuções, 11 verdes, 1 falha [M], numa espera de 2 000 ms depois de um Enter (não na espera de 6 s do login); não se repetiu em 10 seguidas. `merge-tree` contra as duas branches: conflito só em `docs/artifact.sha256`. Nenhum laço de carga vivo ao fim | causa não estabelecida | nada a corrigir sem reprodução. Se a espera de 2 000 ms falhar num gate, o log do gate é a evidência e abre tarefa própria |
-| DATA-01b | Sonnet / high | **HOLD antes do gate (pedido do operador); em correção** | `6e0f289`: revisão Opus / high em duas rodadas ([reviews/DATA-01b-review-1.md](reviews/DATA-01b-review-1.md)): nenhuma sonda fez a ferramenta perder dados; A1 a A8 fechados; veredito do delta: aprovado. Testes de backup 47/47 | cinco verificações pedidas pelo operador antes de integrar (rename sobre destino existente; janela antes da troca; `fsync` depois da troca; escopo da restauração; nenhum ensaio em dado real), duas delas coincidem com achados baixos do delta | correções → revisão rodada 3 sobre os cinco pontos → gate `--integration` → integração |
+| DATA-01b | Sonnet / high | **aceita; integrada (`int/ok-012`)** | `4c1d822`: `src/backup.ts`, `scripts/backup.ts`, cinco arquivos de teste (61 testes), runbook, ensaio, Emenda 1 do ADR-0010. Revisão Opus / high adversarial em quatro rodadas ([reviews/DATA-01b-review-1.md](reviews/DATA-01b-review-1.md)): nenhuma sonda fez a ferramenta perder dados; os cinco pontos do operador atendidos; veredito final aprovado. `gate.sh --integration` PASS | não verificado: `fsync` real, bancos grandes, disco cheio; modo vivo adiado | uso em dados reais é ato do operador |
 | HUM-01 | operador | **EXECUTADA COM EVIDÊNCIA PARCIAL [A]** | código de saída 2; manifesto conferido; `OBSERVED`: unit, `msb`, credenciais só por `stat`, capacidade, processos de VMM, ambiente do Cockpit, binários, `HOME`. Detalhe e análise: [HUM-01-resultado.md](HUM-01-resultado.md) | passo 5 `NOT_VERIFIED` (`no_regular_launcher_read`) | verificação complementar mínima: a última linha de `step5-launchers.txt` (só contagens). Não bloqueia o Lote 0 |
 
 ## Conflitos semânticos e dependências identificados antes de iniciar
@@ -52,7 +54,8 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 | OPS-01 (Sonnet, rodadas 1 e 2) | 250 mil | **265 530 (acima do teto em 6 %)** | 20 min 4 s + 30 min 58 s |
 | OPS-01, revisão Opus (quatro rodadas) | 80 mil por rodada | **341 131** | cerca de 26 min |
 | OPS-01, rodada 3 (Opus) | 250 mil | **342 493** | 38 min 18 s |
-| DATA-01b | 600 mil | 197 203 | 17 min 58 s |
+| DATA-01b | 600 mil | 294 940 (com três rodadas de correção) | cerca de 28 min |
+| DATA-01b, revisão Opus (quatro rodadas) | 250 mil | 249 064 | cerca de 16 min |
 | FND-03 | 250 mil | 103 455 (com as correções) | 33 min 43 s (sete gates reais) |
 | FND-03, revisão (duas rodadas) | 80 mil por rodada | 106 816 | 8 min 30 s |
 | FND-04b (duas tentativas) | 80 mil | 73 030 | 24 min 19 s (quase todo em fila) |
@@ -83,6 +86,7 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 | `int/ok-009` | ac2a1c9 | FND-04b: só `docs/tasks/FND-04b.handoff.md` | G0 limpo; `artifact --check` PASS |
 | `int/ok-010` | cff4add | FND-03: `scripts/gate.sh`, `tests/gate.test.ts`, evidência; manifesto regenerado | **`scripts/gate.sh --integration` PASS** ([gates/int-ok-010-gate-result.md](gates/int-ok-010-gate-result.md), [gates/int-ok-010-report.md](gates/int-ok-010-report.md)): os oito passos; 278 s, sem espera na trava; menor `MemAvailable` 2 080 MB; zumbis ao fim 1 747 de 4 096 (0,427). Primeiro gate de integração rodado pelo gate oficial |
 | `int/ok-011` | f59ca1c | OPS-01: coletor mínimo, teste, procedimento; manifesto regenerado | **`scripts/gate.sh --integration` PASS** ([gates/int-ok-011-gate-result.md](gates/int-ok-011-gate-result.md)): oito passos; 280 s + 44 s de espera na trava; menor `MemAvailable` 2 107 MB; zumbis 1 909 (0,466) |
+| `int/ok-012` | 45f55bb | DATA-01b: backup, verificação e restauração; manifesto regenerado | **`scripts/gate.sh --integration` PASS** ([gates/int-ok-012-gate-result.md](gates/int-ok-012-gate-result.md)): oito passos; suíte 664 pass / 0 fail; 290 s; menor `MemAvailable` 2 229 MB; zumbis 1 996 (0,487). Um gate anterior sobre uma versão anterior foi interrompido pelo coordenador a pedido do operador (`NOT_VERIFIED`) |
 
 ## Bloqueios e pendências do operador
 - DH-16 (uma leitura dentro de VM, HUM-01b): continua aberta.

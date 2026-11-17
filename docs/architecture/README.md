@@ -1,6 +1,6 @@
 # Arquitetura e plano mestre do Engineering Cockpit
 
-**Estado (2026-11-17):** primeira onda (Lote 0) **aprovada para execução** pelo operador sobre a revisão `ddebb14`. Integração só em `integration/next`; `develop`, push, deploy, serviço, VMs, credenciais e dados continuam fora do alcance dos agentes. Estado vivo: [docs/tasks/wave-1/REPORT.md](../tasks/wave-1/REPORT.md).
+**Estado (2026-11-17):** primeira onda (Lote 0) **executada e encerrada** em `integration/next` (`int/ok-012`). `develop` não foi modificado: movê-lo é decisão do operador. Fechamento: [docs/tasks/wave-1/LOTE-0-FECHAMENTO.md](../tasks/wave-1/LOTE-0-FECHAMENTO.md).
 **Base auditada:** `develop` `6cdab8498d9c7f09ee51859287eb66de989174c7` · typecheck limpo · 532 testes, 0 falhas (medido na auditoria).
 
 | Ordem de leitura | Documento | Responde |

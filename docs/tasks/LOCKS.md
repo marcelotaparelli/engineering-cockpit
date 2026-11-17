@@ -15,7 +15,7 @@ Um dono por arquivo por vez. Ninguém escreve fora da própria linha.
 | FND-04b | `task/FND-04b-visual-wait` | `/worktrees/ck-FND-04b` | `scripts/brand-visual-check.ts` (exceto a linha do `until()` vinda de `9b35c56`), `docs/tasks/FND-04b.handoff.md` | encerrada sem mudança de código (`int/ok-009`) |
 | FND-01 | `task/FND-01-rules` | `/worktrees/ck-FND-01` | `CLAUDE.md`, `AGENTS.md`, `.claude/agents/*.md`, `docs/tasks/TEMPLATE-*.md`, `docs/tasks/METRICS.md`, `docs/tasks/FND-01.handoff.md` | integrada (`int/ok-005`) |
 | PROV-05 | `task/PROV-05-cli-contract` | `/worktrees/ck-PROV-05` | `scripts/cli-contract.ts`, `fixtures/contract/**`, `docs/providers/contract-2026-11-17.md`, `docs/tasks/PROV-05.handoff.md` | integrada (`int/ok-006`) |
-| DATA-01b | `task/DATA-01b-backup` | `/worktrees/ck-DATA-01b` | `src/backup.ts`, `scripts/backup.ts`, `tests/backup*.test.ts`, `tests/backup-support.ts` (aceito pelo coordenador), `docs/runbook.md` (só a seção nova no fim), `docs/evidence/backup-ensaio-2026-11-17.md`, `docs/tasks/DATA-01b.handoff.md` | aberta |
+| DATA-01b | `task/DATA-01b-backup` | `/worktrees/ck-DATA-01b` | `src/backup.ts`, `scripts/backup.ts`, `tests/backup*.test.ts`, `tests/backup-support.ts` (aceito pelo coordenador), `docs/runbook.md` (só a seção nova no fim), `docs/evidence/backup-ensaio-2026-11-17.md`, `docs/tasks/DATA-01b.handoff.md`, `docs/adr-0010-backup-restauracao.md` (só a Emenda 1) | integrada (`int/ok-012`) |
 | coordenador | `integration/next` | `/worktrees/ck-integration` | `docs/tasks/*.brief.md`, `docs/tasks/LOCKS.md`, `docs/tasks/wave-1/**`, `docs/architecture/**` | — |
 | Integrador | `integration/next` | `/worktrees/ck-integration` | `docs/artifact.sha256` | — |
 
