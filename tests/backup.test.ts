@@ -244,4 +244,24 @@ describe("backup (ADR-0010 s9)", () => {
     expect(readdirSync(dest)).toEqual([report.path.slice(dest.length + 1)]);
     expect(codeOf(() => verifyBackup(report.path))).toBe("no_error");
   });
+
+  test("2a: the final backup name appearing after the early check (empty dir, non-empty dir, file) -> destination_exists, nothing replaced or lost, the partial is kept", () => {
+    const kinds: [string, (path: string) => void][] = [
+      ["an empty directory", path => mkdirSync(path, { mode: 0o700 })],
+      ["a non-empty directory", path => { mkdirSync(path, { mode: 0o700 }); writeFileSync(join(path, "keep"), "precious"); }],
+      ["a file", path => writeFileSync(path, "precious")],
+    ];
+    kinds.forEach(([label, make], index) => {
+      const own = makeDest(root, `own${index}`);
+      const taken = join(own, "cockpit-backup-host-20261117T120000Z");
+      const error = thrown(() => backup({ dataDir: built.dataDir, mode: "host", dest: own }, {
+        now: () => new Date("2026-11-17T12:00:00Z"), hook: step => { if (step === "backup:partial_created") make(taken); },
+      }));
+      expect([label, error.code]).toEqual([label, "destination_exists"]);
+      expect(error.partial_left).not.toBeNull();
+      if (label === "a file") expect(readFileSync(taken, "utf8")).toBe("precious");
+      else if (label === "a non-empty directory") expect(readFileSync(join(taken, "keep"), "utf8")).toBe("precious");
+      else expect(readdirSync(taken)).toEqual([]);
+    });
+  });
 });

@@ -15,19 +15,34 @@ export const CLI = join(REPO, "scripts", "backup.ts");
 const AT = "2026-11-17T10:00:00.000Z";
 const AUDIT = { actor: "ui_user:0123456789abcdef", requestId: "req-1", at: AT };
 
+/**
+ * Guard of every data or destination directory a test uses: it must be under the machine's temporary directory, outside any Git
+ * tree, outside this checkout and `/workspace`, and never a `data` directory of a checkout. Called by every function that creates
+ * one, and by `runCli` for every path it hands to the CLI. Throws with a clear message.
+ */
+export function guardTestPath(path: string): void {
+  const resolved = resolve(path);
+  const within = (child: string, base: string) => child === base || child.startsWith(base === "/" ? "/" : `${base}/`);
+  if (within(resolved, "/workspace")) throw new Error(`test path ${resolved} is under /workspace`);
+  if (within(resolved, REPO)) throw new Error(`test path ${resolved} is inside this checkout`);
+  if (!within(resolved, resolve(tmpdir()))) throw new Error(`test path ${resolved} is not under the temporary directory ${tmpdir()}`);
+  for (let current = resolved; ; current = resolve(current, "..")) {
+    if (existsSync(join(current, ".git"))) throw new Error(`test path ${resolved} is inside a Git tree (${current}): the backup tests need one outside any`);
+    if (current.endsWith("/data") && existsSync(join(resolve(current, ".."), "scripts", "cockpit"))) throw new Error(`test path ${resolved} is the data directory of a checkout`);
+    if (current === "/") break;
+  }
+}
+
 /** A fresh temporary root, outside any Git tree (the tests fail loudly if the machine's temp dir is inside one). */
 export function makeRoot(): string {
   const root = mkdtempSync(join(tmpdir(), "ck-backup-"));
-  for (let current = root; ; current = resolve(current, "..")) {
-    if (existsSync(join(current, ".git"))) throw new Error(`the temporary root ${root} is inside a Git tree (${current}): the backup tests need one outside any`);
-    if (current === "/") break;
-  }
+  guardTestPath(root);
   return root;
 }
 export function dropRoot(root: string): void { rmSync(root, { recursive: true, force: true }); }
 
 export interface Built { root: string; dataDir: string; runtimeDir: string; key: Buffer | null; runningRun: string }
-export interface BuildOptions { mode?: Mode; grants?: boolean; key?: boolean }
+export interface BuildOptions { mode?: Mode; grants?: boolean; key?: boolean; pendingApproval?: boolean }
 
 /**
  * A data directory made by the real stores: sessions, runs (terminal and one left running), journal, approvals, history, grants.
@@ -35,6 +50,7 @@ export interface BuildOptions { mode?: Mode; grants?: boolean; key?: boolean }
  * a lingering descriptor in the test process would be seen by the CLI's holder probe as a running Cockpit.
  */
 export function buildData(root: string, options: BuildOptions = {}): Built {
+  guardTestPath(root);
   const child = Bun.spawnSync([process.execPath, "--no-env-file", "-e", `require(process.env.SUPPORT).buildInProcess(process.env.ROOT, JSON.parse(process.env.OPTS))`], {
     env: { ...process.env, SUPPORT: import.meta.path, ROOT: root, OPTS: JSON.stringify(options) }, stdout: "pipe", stderr: "pipe", cwd: REPO,
   });
@@ -47,6 +63,7 @@ export function buildData(root: string, options: BuildOptions = {}): Built {
 export function buildInProcess(root: string, options: BuildOptions = {}): Built {
   const mode = options.mode ?? "host";
   const dataDir = join(root, "data");
+  guardTestPath(dataDir);
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   chmodSync(dataDir, 0o700);
   const runtimeDir = join(dataDir, `runtime-${mode}`);
@@ -66,6 +83,7 @@ export function buildInProcess(root: string, options: BuildOptions = {}): Built 
   begin("r3", "s1", 3); walk("r3", "dispatching", "running"); // left running: recovery marks it `unknown` on the next open
   store.createApproval({ approvalId: "a1", runId: "r1", actionType: "command", actionDigest: digest(11), createdAt: AT, expiresAt: "2026-11-17T11:00:00.000Z" });
   store.resolveApproval("a1", 1, "approved", AT);
+  if (options.pendingApproval) store.createApproval({ approvalId: "a2", runId: "r3", actionType: "command", actionDigest: digest(12), createdAt: AT, expiresAt: "2999-01-01T00:00:00.000Z" });
   store.recordTranscript("s1", "r1", userMessageEntry("r1", "hello"), AT);
   store.recordTranscript("s1", "r1", activityEntry({ id: "item-1", kind: "command", status: "completed", text: null, command: "ls", exitCode: 0, files: [] }, "completed")!, AT);
   store.recordUsage("r1", { inputTokens: 10, outputTokens: 20, cachedInputTokens: 1 }, AT);
@@ -92,6 +110,7 @@ export function buildInProcess(root: string, options: BuildOptions = {}): Built 
 /** An empty, private destination directory for backups. */
 export function makeDest(root: string, name = "dest"): string {
   const dest = join(root, name);
+  guardTestPath(dest);
   mkdirSync(dest, { mode: 0o700 });
   chmodSync(dest, 0o700);
   return dest;
@@ -133,6 +152,7 @@ async function collect(proc: Bun.Subprocess<"ignore", "pipe", "pipe">): Promise<
 }
 /** The CLI as a real subprocess. */
 export async function runCli(args: string[], env: Record<string, string> = {}): Promise<Ran> {
+  args.forEach((arg, index) => { if (["--data-dir", "--dest", "--from"].includes(arg) && args[index + 1]?.startsWith("/")) guardTestPath(args[index + 1]!); });
   return collect(Bun.spawn([process.execPath, "--no-env-file", CLI, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env }, cwd: REPO }));
 }
 /** An inline script as a real subprocess (it may kill itself). Inputs travel in `env`, never in the script text. */
@@ -204,4 +224,13 @@ export function thrown(fn: () => unknown): Error & { code?: string; partial_left
 export async function mvT(from: string, to: string): Promise<number> {
   const proc = Bun.spawn(["mv", "-T", from, to], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
   return await proc.exited;
+}
+
+/** The runbook's three steps for one manual move, as real child processes: `test ! -e`, `mv -T`, then the check of the result. */
+export async function runbookMove(from: string, to: string): Promise<"stopped_destination_exists" | "mv_failed" | "check_failed" | "moved"> {
+  const run = async (...argv: string[]) => await Bun.spawn(argv, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited;
+  if ((await run("test", "!", "-e", to)) !== 0) return "stopped_destination_exists";
+  if ((await run("mv", "-T", from, to)) !== 0) return "mv_failed";
+  const checked = await run("sh", "-c", 'test -f "$1/runtime.sqlite" && test ! -e "$2"', "sh", to, from);
+  return checked === 0 ? "moved" : "check_failed";
 }
