@@ -7,9 +7,11 @@ Um dono por arquivo por vez. Ninguém escreve fora da própria linha.
 | OPS-01 | `task/OPS-01-hum01` | `/worktrees/ck-OPS-01` | `docs/arch/hum-01.md`, `scripts/hum-01-collect.sh`, `tests/hum-01-collect.test.ts`, `docs/tasks/OPS-01.handoff.md` | aberta |
 | FND-04 | `task/FND-04-flakes` | `/worktrees/ck-FND-04` | `scripts/brand-visual-check.ts`, `tests/frontend.test.ts`, `docs/tasks/FND-04.handoff.md` | aberta |
 | INT-01a | `task/INT-01a-auth-review` | `/worktrees/ck-INT-01a` | `docs/reviews/auth-profiles-p0.md`, `docs/tasks/INT-01a.handoff.md` | integrada (`int/ok-001`) |
-| DATA-01a | `task/DATA-01a-backup-adr` | `/worktrees/ck-DATA-01a` | `docs/adr-0010-backup-restauracao.md`, `docs/tasks/DATA-01a.handoff.md` | aberta |
-| SEC-01a | `task/SEC-01a-release-adr` | `/worktrees/ck-SEC-01a` | `docs/adr-0011-instalacao-por-release.md`, `docs/tasks/SEC-01a.handoff.md` | aberta |
-| INT-02a | `task/INT-02a-vm-review` | `/worktrees/ck-INT-02a` | `docs/reviews/vm-manager.md`, `docs/tasks/INT-02a.handoff.md` | aberta |
+| DATA-01a | `task/DATA-01a-backup-adr` | `/worktrees/ck-DATA-01a` | `docs/adr-0010-backup-restauracao.md`, `docs/tasks/DATA-01a.handoff.md` | integrada (`int/ok-002`) |
+| SEC-01a | `task/SEC-01a-release-adr` | `/worktrees/ck-SEC-01a` | `docs/adr-0011-instalacao-por-release.md`, `docs/tasks/SEC-01a.handoff.md` | integrada (`int/ok-003`) |
+| INT-02a | `task/INT-02a-vm-review` | `/worktrees/ck-INT-02a` | `docs/reviews/vm-manager.md`, `docs/tasks/INT-02a.handoff.md` | integrada (`int/ok-004`) |
+| ORCH-01a | `task/ORCH-01a-autopilot-review` | `/worktrees/ck-ORCH-01a` | `docs/reviews/autopilot-1.md`, `docs/tasks/ORCH-01a.handoff.md` | aberta |
+| FND-01 | `task/FND-01-rules` | `/worktrees/ck-FND-01` | `CLAUDE.md`, `AGENTS.md`, `.claude/agents/*.md`, `docs/tasks/TEMPLATE-*.md`, `docs/tasks/METRICS.md`, `docs/tasks/FND-01.handoff.md` | aberta |
 | PROV-05 | `task/PROV-05-cli-contract` | `/worktrees/ck-PROV-05` | `scripts/cli-contract.ts`, `fixtures/contract/**`, `docs/providers/contract-2026-11-17.md`, `docs/tasks/PROV-05.handoff.md` | aberta |
 | coordenador | `integration/next` | `/worktrees/ck-integration` | `docs/tasks/*.brief.md`, `docs/tasks/LOCKS.md`, `docs/tasks/wave-1/**`, `docs/architecture/**` | — |
 | Integrador | `integration/next` | `/worktrees/ck-integration` | `docs/artifact.sha256` | — |

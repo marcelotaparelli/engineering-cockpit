@@ -17,10 +17,10 @@ Atualizado pelo coordenador a cada entrega verificável. Só entra aqui o que fo
 | DATA-01a | Opus / high | **aceita; integrada (`int/ok-002`)** | `373c340` + delta `405b79c`: ADR-0010 (backup e restauração, só modo frio), 35 casos de teste numerados (7 e 9 adiados), medições em bancos temporários. Lido inteiro pelo coordenador; cerca conferida no código (`src/runtime-store.ts:285-292`); delta relido | — | libera DATA-01b quando FND-03 integrar. Uso sobre dados reais: ato do operador |
 | SEC-01a | Opus / high | **aceita como proposta; integrada (`int/ok-003`)** | `b68f848` + delta `e49d0b3`: ADR-0011. Os três achados do coordenador corrigidos e relidos: destino de dados tem de ser novo e a volta nunca apaga dados posteriores (F1); nenhum passo do roteiro executa código da árvore compartilhada, exceto a volta ao layout antigo, declarada (F2); ensaio roda com `PATH` sem `msb`, e confere o efeito antes de prosseguir (F3) | **aprovação do operador** dos 9 pontos do ADR §11 antes de SEC-01b | SEC-01b só no Lote A. Pequena conciliação pendente: o passo 6 do roteiro cita `COCKPIT_DATA_DIR`, mas a ferramenta do ADR-0010 recebe `--data-dir`; acerta-se no runbook de SEC-01b |
 | FND-03 | Sonnet / medium | aguardando | — | FND-04 integrada | brief na abertura |
-| PROV-05 | Sonnet / medium | em execução | — | — | revisão Sonnet / medium |
-| INT-02a | Opus / high | em execução | — | — | conferência por amostra do coordenador |
-| FND-01 | Haiku / medium | aguardando vaga | — | — | leva 2 |
-| ORCH-01a | Sonnet / high | aguardando vaga | — | — | leva 3 |
+| PROV-05 | Sonnet / medium | **entregue; delta pedido** | `bcaaf7f` (antes do delta): 13 invocações distintas, todas com ambiente vazio e `HOME` temporário, só `--version`, `--help` e geração local de esquema; suíte 532/532 e typecheck limpos (reportado). Tabela de contrato por CLI | fixtures com 821 arquivos e 11 MB: devolvido para reduzir (< 30 arquivos, < 2 MB) e refazer a branch em um commit | delta → revisão Sonnet / medium → integração |
+| INT-02a | Opus / high | **aceita; integrada (`int/ok-004`)** | `8ecf3c6`: `docs/reviews/vm-manager.md` (122 linhas), 13 achados (1 alto, 4 médios, 5 baixos, 3 informativos). Suíte da branch 547/547 e typecheck limpos, em worktree destacado. `merge-tree`: só `docs/artifact.sha256` conflita. Coordenador conferiu no código V1, V2 e V3: procedem [V] | — | correções exigidas viram tarefas da onda seguinte (a branch tem dono; não foi tocada) |
+| FND-01 | Haiku / medium | em execução | — | — | leitura integral do coordenador |
+| ORCH-01a | Sonnet / high | em execução | — | — | conferência por amostra do coordenador |
 | DATA-01b | Sonnet / high | aguardando | — | DATA-01a aceita; FND-03 integrada | leva 3 |
 | HUM-01 | operador | aguardando | — | OPS-01 revisada e integrada | operador roda o coletor no Arch |
 
@@ -51,6 +51,7 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 | OPS-01 | 250 mil | 140 722 | 20 min 4 s |
 | FND-04 | 80 mil | 61 114 | 17 min 26 s (inclui 60 execuções com Chromium) |
 | INT-01a | 250 mil | 183 551 | 13 min 29 s |
+| INT-02a | 250 mil | 224 762 | 10 min 3 s |
 | DATA-01a | 250 mil | 179 071 (execução 167 122 + delta) | 12 min 49 s + 1 min 2 s |
 | SEC-01a | 250 mil | 164 093 (execução 137 559 + delta) | 10 min 9 s + 2 min 34 s |
 
@@ -61,6 +62,7 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 | `int/ok-001` | `80ae6b8` | `docs/reviews/auth-profiles-p0.md` + handoff; só documentos | G0 limpo (2 arquivos próprios); `artifact --check` PASS |
 | `int/ok-002` | 49e2cb1 | ADR-0010 + handoff; só documentos | G0 limpo; `artifact --check` PASS |
 | `int/ok-003` | 3f53154 | ADR-0011 + handoff; só documentos | G0 limpo; `artifact --check` PASS |
+| `int/ok-004` | 811b881 | `docs/reviews/vm-manager.md` + handoff; só documentos | G0 limpo; `artifact --check` PASS |
 
 ## Bloqueios e pendências do operador
 - DH-16 (uma leitura dentro de VM, HUM-01b): continua aberta.
@@ -76,4 +78,7 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 
 ## Achados que viram trabalho da onda seguinte
 - **`feat/auth-profiles-p0` não pode ser ligada como está** (INT-01a): VM Codex com conta de chave de API é aceita como autenticada (F1, `src/auth-gate.ts:283-288`, `src/codex-adapter.ts:218`); no Claude o método só é conferido no handshake e `apiKeySource` do `init` é descartado (F2). Confirma a necessidade da guarda de cobrança no núcleo (DA-19, SEC-06). Integrar **desligada** é possível com ressalvas (textos e respostas HTTP mudam; faltam testes do modo desligado).
+- **`feat/vm-manager` não pode ser ligada como está** (INT-02a): `delete` de VM executa por cima de execução `unknown` quando o operador marca ciência (V1, `src/vm-manager.ts:301-307`), o que contraria DH-04; comandos de ciclo de vida fora do registro de processos (V2, `src/vm-runner.ts:82`); `SIGKILL` ao grupo de processos sem conferir que o filho está vivo (V3, `src/vm-runner.ts:175`). Integrar **desligada** é possível com ressalvas (rotas novas respondem 404 onde `develop` dá 405; campo novo em `/api/catalog`; `vm-cli-audit` roda `msb <verbo> --help` independentemente da flag).
+- Regra única para rota de recurso desligado: perfis respondem 401/405, VM Manager 404. Definir antes de INT-01/INT-02.
+- **Pendências de verificação ao vivo levantadas por PROV-05** (HUM-08): Codex instalado na VM de desenvolvimento é 0.169.0, fora da lista fixada (até 0.167.0); o Cockpit passa `--permission-mode default` e a ajuda do Claude 2.1.326 não lista `default`.
 - A emenda do ADR-0010 para `registry.sqlite` é precondição de ligar perfis (senão todo backup passa a ser recusado).
