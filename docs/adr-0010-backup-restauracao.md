@@ -296,3 +296,14 @@ Riscos residuais:
 - **D2 — decidido:** só modo frio nesta onda. `--live` adiado (§10), com a medição e a precondição. Casos 7 e 9 adiados sem renumerar; nenhum outro caso dependia de `--live` (o 12 usa a cerca, que existe no modo frio).
 - **D3 — aceito:** `cockpit-<mode>.sqlite` fora (§1.1).
 - **D4 — aceito:** `vm-audit.sqlite` e `autopilot.sqlite` pré-listados; a emenda para `registry.sqlite` é precondição de integrar `feat/auth-profiles-p0` ligada (§10).
+
+---
+
+## Emenda 1 (2026-11-17, DATA-01b, decidida pelo coordenador)
+
+Resultado da revisão crítica da implementação. O corpo acima não foi reescrito; onde divergir, vale esta emenda.
+
+- **A3 — sonda e cerca cobrem todo banco presente (§3, §5 passo 4, §6.2, §6.3 passos 3, 5 e 6).** Em vez de só `runtime.sqlite`, a ferramenta abre um descritor-cerca e roda a sonda em **cada banco da lista fechada presente** em `runtime-<mode>/` (`runtime.sqlite`, `grants.sqlite`, `vm-audit.sqlite`, `autopilot.sqlite`, nesta ordem), em `backup` e em `restore`, inclusive na repetição da sonda antes da troca. Um processo segurando só `grants.sqlite` dá `service_running`. No staging da restauração a cerca também cobre todos os bancos. **Corrige R3 de §11:** "se já estava aberto antes, a sonda o vê" vale agora para todos os bancos da lista, não só para `runtime.sqlite`. Continua valendo que só `RuntimeStore` faz a checagem da cerca na partida; `GrantStore` não.
+- **A4 — fonte em WAL (§2, garantia 2).** "A fonte nunca é escrita" vale para o arquivo do banco e para o journal/`-wal`, que ficam byte a byte iguais. Numa fonte em modo WAL, o `-shm` pode ser criado ou modificado pela abertura mesmo com conexão somente leitura. Sem mudança de código. (O Cockpit hoje usa journal `delete`, §2; a fonte em WAL só aparece se alguém a converter.)
+- **A7 — `runtime_dir_appeared` (§6.3 passo 7).** Também ocorre quando havia diretório atual: entre o `rename` do atual para `.pre-restore` e o `rename` do staging, um Cockpit pode criar `runtime-<mode>` com arquivos (a cerca acompanha o inode do atual para o `.pre-restore`, não impede a criação de um diretório novo). O segundo `rename` falha com `ENOTEMPTY`/`EEXIST`; o staging e o `.pre-restore` ficam, nada se perde.
+- **A8 — falha de `fsync` depois do `rename` (§4, §8).** Se o `fsync` do diretório (ou o hook posterior) falhar **depois** que a publicação do backup (`backup` passo 10) ou a troca (`restore` passo 7) já aconteceu, a ferramenta não responde `*.refused`: devolve o relatório de sucesso com `"durability_unconfirmed": true`, a CLI imprime o evento de sucesso (`backup.done` / `restore.done`) com esse campo e **sai com código 1**, para quem lê não concluir que nada mudou. Não há código novo em §8.
