@@ -23,7 +23,7 @@ Rótulos: **[V]** verificado por comando ou leitura · **[M]** medido · **[I]**
 | `int/ok-011` | `f59ca1c` | OPS-01 | coletor mínimo da auditoria, teste, procedimento | `gate.sh --integration` PASS |
 | `int/ok-012` | `45f55bb` | DATA-01b | backup, verificação e restauração; testes; runbook; Emenda 1 do ADR-0010 | `gate.sh --integration` PASS |
 
-Os commits depois de `int/ok-012` em `integration/next` são só `docs/tasks/**` (relatórios). `develop` é ancestral de `integration/next`: um fast-forward é possível [V].
+Os commits depois de `int/ok-012` em `integration/next` são só documentos (`docs/tasks/**` e uma linha de estado em `docs/architecture/README.md`). `develop` é ancestral de `integration/next`: um fast-forward é possível [V].
 
 ### Conferência de fechamento (FIRST-WAVE §9.4) [V]
 1. Arquivos carregados pelo serviço modificados, apagados ou renomeados (`src`, `public`, `tools`, `scripts/cockpit`, `package.json`, `bun.lock`, `tsconfig.json`): **nenhum**.
