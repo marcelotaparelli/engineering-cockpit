@@ -312,7 +312,7 @@ fi
 begin 6 'credential files (A4, host part): stat only, never opened; labelled by kind, never by path'
 if need stat; then
   N=0
-  set +f
+  [ "$PRINT" = yes ] || set +f
   for CRED in "$HOME_DIR/.codex/auth.json" "$HOME_DIR/.claude/.credentials.json" "$HOME_DIR/.claude/oauth-token" "$HOME_DIR/.config/engineering-cockpit/token" \
     "$HOME_DIR"/sandboxes/agent/*/auth.json "$HOME_DIR"/sandboxes/agent/*/.codex/auth.json "$HOME_DIR"/sandboxes/agent/*/.credentials.json \
     "$HOME_DIR"/sandboxes/agent/*/.claude/.credentials.json "$HOME_DIR"/sandboxes/agent/*/oauth-token "$HOME_DIR"/sandboxes/agent/*/.claude/oauth-token; do

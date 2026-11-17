@@ -416,6 +416,8 @@ describe("--print and --help", () => {
     for (const needle of ["MODO DE TESTE", "step manifest", "command -v", "realpath --", "id -u", "mkdir -m 700 --", "date -u", `cat ${f.root}/os-release`, "systemctl --user show engineering-cockpit.service",
       "msb --version", "msb --help", "msb list", "stat -c %F|%a|%U|%G|%h|%s|%Y -- <L>", "wc -l <L>", "grep -c -E", "grep -c -F .config <L>", "cut -c 1-4096", "nproc",
       `cat ${f.root}/proc/meminfo`, "pressure/io", "ps -eo rss=,comm=", "git -C", "rev-parse --is-inside-work-tree", "stat -c %U|%a -- <path>", "sha256sum -- status.tsv"]) expect({ needle, found: result.stdout.includes(needle) }).toEqual({ needle, found: true });
+    expect(result.stdout).toContain("/sandboxes/agent/*/.codex/auth.json"); // globs are shown, not expanded
+    expect(result.stdout).not.toContain("plantvm");
     expect(await callsOf(f.log)).toEqual([]);
     await expect(stat(outDir)).rejects.toThrow();
   });
