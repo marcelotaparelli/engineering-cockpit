@@ -74,3 +74,66 @@ O pin é proposital (decisão D7): cada versão só entra depois que o formato d
 | `./scripts/cockpit f1-accept real-readonly` | no Arch, só leitura do serviço **instalado** (unit carregada, privilégios, loopback, journal). Com `COCKPIT_F1_ACCEPT_CONFIRMED=yes ... --with-login`, mais um login, uma leitura de contadores e um logout. Veja `docs/f1-aceite-automatizado.md` |
 | `./scripts/cockpit e4-homologation` | suíte e drill de recuperação com processos reais do Cockpit em modo simulado (veja `docs/e4-confiabilidade.md` §9) |
 | `CHROMIUM=$(command -v chromium) bun scripts/visual-check.ts <dir>` e `bun scripts/brand-visual-check.ts <dir>` | fluxos de UI no Chromium headless contra o Cockpit mock (opcional, só na máquina de desenvolvimento) |
+
+## Backup e restauração dos bancos (ADR-0010)
+
+**Aviso:** a ferramenta está pronta e testada com bancos sintéticos. Usá-la sobre os dados reais (`data/`) é ato do operador, depois de aprovar o ADR-0010 (`docs/adr-0010-backup-restauracao.md`). Só funciona com o Cockpit **parado** (não existe modo vivo). Ela **nunca apaga** nada: sobras e diretórios antigos ficam onde estão, e quem decide removê-los é o operador. Nesta fase a invocação é `bun --no-env-file scripts/backup.ts`; não lê `COCKPIT_*` e não tem padrões: origem e destino são sempre dados por você, em caminhos absolutos.
+
+O backup guarda `runtime.sqlite`, `grants.sqlite`, `vm-audit.sqlite`, `autopilot.sqlite` (os que existirem) e `digest.key` (**um segredo**: a chave HMAC das idempotências; fica no backup com modo 0600). Fica de fora `cockpit-<modo>.sqlite` (cache de descoberta). Se existir `<dataDir>/auth-profiles-<modo>/registry.sqlite`, o backup é recusado (`uncovered_database`).
+
+### Fazer um backup
+1. Pare o Cockpit. Se alguém o iniciar durante o backup, ele recusa partir (`runtime_database_in_use`, código 78, sem reinício automático): inicie-o de novo depois.
+2. O destino é um diretório **seu**, existente, modo 0700 (sem escrita de grupo), **fora de qualquer árvore Git** e fora de `<dataDir>`:
+   ```sh
+   bun --no-env-file scripts/backup.ts backup --data-dir /abs/data --mode host --dest /abs/backups
+   ```
+3. Saída: uma linha JSON. `backup.done` traz o caminho `cockpit-backup-<modo>-<AAAAMMDDTHHMMSSZ>` e, por banco, `bytes`, `user_version`, `copy_ms`. Um diretório sem o prefixo `.partial-` é sempre um backup já verificado. Se algo falhar, a linha é `backup.refused` com o `code` (e `partial_left` com a sobra `.partial-...`, que você pode apagar à mão depois de olhar).
+4. Copiar para outro disco: `cp -a` (preserva modos; um backup com modos abertos é recusado, de propósito).
+
+### Verificar um backup
+```sh
+bun --no-env-file scripts/backup.ts verify --from /abs/backups/cockpit-backup-host-<stamp>
+```
+`backup.verified` (saída 0) confere nomes, tamanhos, SHA-256, `application_id`, `user_version`, `integrity_check` e contagens por tabela contra o manifesto. O manifesto não é assinado: ele protege contra corrupção, não contra quem escreve no diretório (por isso 0700 e dono).
+
+### O que a restauração NÃO traz
+- o cache de descoberta `cockpit-<modo>.sqlite` (não entra no backup; o Cockpit o refaz na próxima descoberta);
+- o registro de perfis `auth-profiles-<modo>/registry.sqlite` e `profiles/` (se existir, o backup é recusado com `uncovered_database`);
+- o token de acesso (`<configDir>/token`, `src/service.ts:37`) e a configuração `<configDir>/cockpit.env` (`<configDir>` = `~/.config/engineering-cockpit`, como em "O `install` gera"): ficam fora do diretório de dados, a ferramenta não os lê nem copia.
+
+### Se a restauração falhar no meio (saída `restore.refused` com `applied: "partial"`)
+Quer dizer que o diretório atual **já foi movido** para `pre_restore` (caminho na própria saída), o staging está em `staging_left` e **nada foi perdido**. O campo `note` diz se `runtime-<modo>` não existe agora (o normal) ou se foi criado por outro processo (`runtime_dir_appeared`). O próximo passo é a linha correspondente da tabela de interrupção abaixo (`moved_aside` ou `runtime_dir_appeared`); **não rode `restore` de novo antes** (ele recusaria com `restore_leftover`). Uma recusa sem `applied` significa que nenhum `rename` aconteceu (o que ficou em disco, se algo, está em `partial_left` / `staging_left`).
+
+### Se aparecer `durability_unconfirmed`
+Um `backup.done` ou `restore.done` com `"durability_unconfirmed": true` e `"applied": true` (saída 1) quer dizer: **a alteração JÁ foi feita**; só a gravação em disco do último passo não foi confirmada. **Não repita a operação.** Rode `bun --no-env-file scripts/backup.ts verify --from <backup>` (ou confira os diretórios com `ls -la`) e depois `sync`. Só então siga.
+
+### Restaurar
+Com o Cockpit parado:
+```sh
+bun --no-env-file scripts/backup.ts restore --from /abs/backups/cockpit-backup-host-<stamp> --data-dir /abs/data --mode host
+```
+O diretório atual vira `<dataDir>/runtime-<modo>.pre-restore-<stamp>` (tudo dentro, bytes intocados) e **nunca é apagado**. `restore.done` traz o caminho em `pre_restore` (`null` se não havia diretório atual). Recusas comuns: `service_running` (há processo com o banco aberto; pare o Cockpit), `ownership_not_verifiable` (sem `/proc`), `mode_mismatch`, `manifest_mismatch`, `integrity_check_failed`, `backup_incomplete`, `backup_unsafe`, `runtime_dir_appeared` (um Cockpit criou `runtime-<modo>` entre as duas trocas; o staging fica, veja a tabela abaixo), `restore_leftover` (veja abaixo). Depois de restaurar, o Cockpit faz a validação final ao partir (schema; recusa com código 78 se a versão for desconhecida) e marca como `unknown` os runs que estavam em voo no backup. **A volta é o `.pre-restore`**: pare o Cockpit, mova o diretório restaurado para o lado e o `.pre-restore-<stamp>` de volta para `runtime-<modo>` (com os três passos de "Mover um diretório à mão", na seção seguinte).
+
+### Mover um diretório à mão: sempre estes três passos
+Todo movimento manual desta seção (`<origem>` -> `<destino>`) é feito com o Cockpit **parado**, em três passos, nesta ordem:
+
+1. `test ! -e "<destino>"`. Código 0: o destino não existe, siga. **Qualquer outro código: PARE.** O destino já existe; não rode o `mv`. Veja o que é com `ls -la "<destino>"`. Se é o `runtime-<modo>` que um Cockpit criou ao partir (pequeno, recém-criado), mova-o para o lado com os mesmos três passos para `runtime-<modo>.vazio-<stamp>` (que também não pode existir). Para qualquer outro destino existente, escolha um nome de destino livre (ex.: acrescente `-2`). Nunca apague.
+2. `mv -T "<origem>" "<destino>"`.
+3. `test -f "<destino>/runtime.sqlite" && test ! -e "<origem>"`. Código 0: moveu. Outro código: PARE e não continue (nada foi apagado; olhe os dois caminhos).
+
+Por que o passo 1 existe: `mv -T` (e o `rename(2)` por baixo) **não** impede sobrescrever. Com destino inexistente, só renomeia. Com destino **diretório vazio**, **substitui o vazio em silêncio** e sai com 0. Com destino **diretório não vazio**, falha ("Directory not empty") e nada se move. Com destino **arquivo**, falha ("cannot overwrite non-directory") e nada se move. Sem `-T`, destino que é diretório faz o `mv` pôr a origem **dentro** dele, sair com 0 e o Cockpit partir com banco vazio. Não use `mv -n`: o código de saída dele ao pular varia entre versões do coreutils. (A ferramenta faz a mesma conferência de existência antes de cada `rename` dela; o pior que sobra de uma corrida entre a conferência e o `rename` é substituir um diretório **vazio**, nunca dados.)
+
+### Se a restauração foi interrompida (ADR §6.4)
+Em `<dataDir>` há `.restore-staging-<stamp>` (e talvez `runtime-<modo>.pre-restore-<stamp>`). A próxima `restore` recusa com `restore_leftover` até você resolver. Use `cd /abs/data` e o `<stamp>` do nome. Confira primeiro com `ls -la`. Cada "mova A para B" abaixo são os três passos acima.
+
+| Morreu depois de | Estado em disco | O que fazer |
+| --- | --- | --- |
+| staging criado, antes de `moved_aside` | `runtime-<modo>` atual intacto + `.restore-staging-<stamp>` | O Cockpit pode partir com os dados atuais. Para tentar de novo, tire o staging do caminho: mova `.restore-staging-<stamp>` para `leftover-restore-staging-<stamp>` e rode `restore` outra vez. |
+| `moved_aside`, antes do segundo `rename` | sem `runtime-<modo>`; `runtime-<modo>.pre-restore-<stamp>` + `.restore-staging-<stamp>` | **Não inicie o Cockpit** (ele criaria um runtime vazio; nada se perde, mas atrapalha). Se já iniciou: pare-o e mova `runtime-<modo>` para `runtime-<modo>.vazio-<stamp>`. Para **voltar ao estado anterior**: mova `runtime-<modo>.pre-restore-<stamp>` para `runtime-<modo>` e `.restore-staging-<stamp>` para `leftover-restore-staging-<stamp>`. Para **concluir a restauração**: mova `.restore-staging-<stamp>` para `runtime-<modo>` (o staging já foi verificado antes da troca; rode `verify` no backup de origem se quiser reconfirmar). |
+| `swapped` | restaurado | Nada: o Cockpit parte com os dados restaurados. |
+| a ferramenta recusou com `runtime_dir_appeared` | um Cockpit criou `runtime-<modo>` (com arquivos) no intervalo entre as duas trocas, com ou sem diretório atual anterior; o staging fica | Pare o Cockpit. Se `runtime-<modo>` é o recém-criado, mova-o para `runtime-<modo>.vazio-<stamp>` e depois conclua como na linha 2. Se havia `.pre-restore-<stamp>`, nada se perdeu: os dados antigos estão lá. |
+
+Sobras `leftover-*`, `*.vazio-*`, `.pre-restore-*` e `.partial-*` só saem quando você decidir apagá-las.
+
+### Perdas e limites
+Backup frio: a ferramenta recusa com o serviço vivo. Sem teste para `cross_device` e disco cheio (a falha acontece antes da troca; o diretório atual fica intacto). Não verifica compatibilidade de versão de schema na restauração (isso fica para a partida do Cockpit).
