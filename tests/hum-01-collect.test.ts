@@ -53,11 +53,25 @@ const EXACT: Record<string, string[]> = {
   date: ["-u +%Y%m%dT%H%M%SZ"],
   id: ["-u"],
   mkdir: ['-m 700 -- "$OUT"'],
-  command: ["-v realpath", '-v "$T"'],
-  realpath: ['-- "$R_P"', '-- "$R_T"', '-- "${OUT%/*}/"'],
+  command: ["-v realpath", '-v "$T"', '-V "$T"'],
+  realpath: ['-- "$R_P"', '-- "$R_T"', '-- "${OUT%/*}/"', '-- "$HOME_DIR"', '-- "$HOME_DIR/$D"'],
   stat: [`-c '%F|%a|%U|%G|%h|%s|%Y' -- "$L"`, `-c '%F|%a|%U|%G|%h|%s|%Y' -- "$CRED"`, `-c '%F|%a|%U|%G|%h|%s|%Y' -- "$ENV_FILE"`, `-c '%U|%a' -- "$R_P"`, `-c '%U|%a' -- "$R_T"`],
 };
-const BUILTINS = new Set(["printf", "[", "set", "shift", "exit", "return", "continue", "break", "umask", "cd"]);
+const BUILTINS = new Set(["printf", "[", "set", "shift", "exit", "return", "continue", "break", "umask", "cd", "unset"]);
+// Variables that decide where the collector reads, writes or what it trusts: assigned once in the declared block, and
+// elsewhere only by these exact assignments and loops (each at most once).
+const PROTECTED = new Set(["OUT", "FILE", "TOOLS_OK", "HOME_DIR", "ENV_FILE", "OS_RELEASE", "PROC", "L", "D", "T"]);
+const ALLOWED_PROTECTED = ["OUT=$2", "OUT=${OUT:-<parent>/<out>}", 'OUT="${OKV%/}/${OUT##*/}"', "TOOLS_OK=' realpath'", 'TOOLS_OK="$TOOLS_OK $T"',
+  "OS_RELEASE=${HUM01_OS_RELEASE:-/etc/os-release}", "PROC=${HUM01_PROC:-/proc}", "L='<L>'",
+  'for L in "$HOME_DIR/$D"/*sandbox*.sh', "for D in sandboxes/agent bin .local/bin", "for T in command printf cd umask realpath systemctl stat grep cut wc cat ps nproc git msb sha256sum date id mkdir",
+  "for T in systemctl stat grep cut wc cat ps nproc git msb sha256sum date id mkdir", "for T in bun msb"];
+// Every call of a validator on raw text, exactly as it stands (a new call, or one more copy of an old one, is a violation).
+const VALIDATOR_CALLS = [
+  ...Array(2).fill('ok num "${R_S%%|*}"'), 'ok name "${R_S%%|*}"', 'ok name "${R_S%%|*}"', 'ok num "${R_S%%|*}"', 'ok num "$R_S"', 'ok num "${R_OUT%% *}"',
+  'ok num "$R_OUT"', 'ok path "$R_OUT"', 'ok name "$R_OUT"', 'ok path "${R_LN#WorkingDirectory=}"', 'ok path "${R_V%% *}"', 'ok path "${R_V%% *}"', 'ok dec "${R_V#v}"',
+  'parse_stat "$R_OUT"', 'parse_stat "$R_OUT"', 'ok dec "${R_V%% *}"', 'ok num "$R_OUT"', 'ok num "${R_S% kB}"', 'ok num "${R_S% kB}"', 'ok num "$R_V"',
+  'parse_stat "$R_OUT"', 'ok num "$R_OUT"', 'ok num "$R_OUT"', 'ok path "$R_V"', 'ok path "$R_P"', 'ok path "$R_T"', 'ok name "${R_OUT%%|*}"', 'ok num "${R_OUT#*|}"',
+  'ok name "${R_OUT%%|*}"', 'ok num "${R_OUT#*|}"'].sort();
 const LEADING = new Set(["if", "then", "else", "elif", "while", "until", "do", "!", "{", "}", "fi", "done", "esac"]);
 const CRED_RE = /auth\.json|\.credentials|oauth-token|\/token\b/;
 const OUTPUT_FUNCS = new Set(["put", "status", "die"]);
@@ -174,13 +188,19 @@ function violations(text: string): string[] {
     const m = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(w); if (m) declared.add(m[1]!); else out.push(`declared block holds a command: ${w}`);
   }
   const { segs, redirs, problems, functions } = parseShell(rest);
+  const blockFirst = rest.slice(0, begin).split("\n").length; const blockLast = rest.slice(0, end).split("\n").length;
+  const seenProtected = new Map<string, number>(); const validatorCalls: string[] = [];
+  const protectedUse = (text: string, at: string) => {
+    const n = (seenProtected.get(text) ?? 0) + 1; seenProtected.set(text, n);
+    if (!ALLOWED_PROTECTED.includes(text) || n > 1) out.push(`protected variable set outside the declared block: ${text} ${at}`);
+  };
   out.push(...problems);
   functions.add("x");
   const FILES = new Set(/FILES='([^']*)'/.exec(text)?.[1]?.split("\n") ?? []);
   // variables that hold a credential path (directly, through a loop list, or through another such variable)
   const credVars = new Set<string>();
   const refs = (w: string, names: Iterable<string>) => [...names].some(v => new RegExp(`\\$\\{?${v}(?![A-Za-z0-9_])`).test(w));
-  const credRef = (w: string) => CRED_RE.test(w) || refs(w, credVars);
+  const credRef = (w: string) => CRED_RE.test(w.replace(/["'\\]/g, "")) || refs(w, credVars); // quotes may split a path
   for (let round = 0; round < 3; round++) for (const s of segs) {
     const w = s.words.filter(x => !LEADING.has(x));
     if (w[0] === "for" && w.slice(3).some(credRef)) credVars.add(w[1]!);
@@ -206,6 +226,7 @@ function violations(text: string): string[] {
       const name = a.slice(0, a.indexOf("="));
       if (!declared.has(name)) out.push(`assignment to an undeclared variable ${name} ${at}`);
       if (!name.startsWith("R_") && rawRef(a)) out.push(`raw value copied into ${name} ${at}`);
+      if (PROTECTED.has(name) && (seg.line < blockFirst || seg.line > blockLast)) protectedUse(a, at);
     }
     if (assigns.length && w.length) { out.push(`assignment prefix before a command ${at}`); continue; }
     if (!w.length) continue;
@@ -213,6 +234,7 @@ function violations(text: string): string[] {
     if (first === "for") {
       if (!declared.has(args[0]!)) out.push(`loop over an undeclared variable ${args[0]} ${at}`);
       if (args[1] !== "in") out.push(`for without in ${at}`);
+      if (PROTECTED.has(args[0]!)) protectedUse(w.join(" "), at);
       continue;
     }
     if (first === "case") { continue; }
@@ -247,15 +269,18 @@ function violations(text: string): string[] {
       if (["exit", "return", "shift"].includes(first) && !/^\d{0,2}$/.test(a)) out.push(`${first} ${a} ${at}`);
       if (["continue", "break"].includes(first) && a !== "") out.push(`${first} ${a} ${at}`);
       if (first === "umask" && a !== "077") out.push(`umask ${a} ${at}`);
+      if (first === "unset" && args.join(" ") !== "-f command printf cd umask realpath systemctl stat grep cut wc cat ps nproc git msb sha256sum date id mkdir") out.push(`unset ${args.join(" ")} ${at}`);
       continue;
     }
     if (functions.has(first)) {
+      if (first === "ok" || first === "parse_stat") validatorCalls.push(w.join(" "));
       if (OUTPUT_FUNCS.has(first) && args.some(rawRef)) out.push(`raw value given to ${first} ${at}`);
-      if (first === "put" && !(FILES.has(args[0]!) || args[0] === '"$FILE"')) out.push(`put to a file outside FILES: ${args[0]} ${at}`);
+      if (first === "put" && !FILES.has(args[0]!)) out.push(`put to a file outside FILES: ${args[0]} ${at}`);
       continue;
     }
     out.push(`command outside the closed set: ${first} ${at}`);
   }
+  if (JSON.stringify(validatorCalls.sort()) !== JSON.stringify(VALIDATOR_CALLS)) out.push(`validator calls differ from the enumerated list: ${validatorCalls.filter(c => !VALIDATOR_CALLS.includes(c)).join(" | ") || "a count changed"}`);
   return out;
 }
 const codeLines = (text: string) => text.split("\n").filter(line => !/^\s*#/.test(line)).map(line => line.replace(/\s#\s.*$/, ""));
@@ -285,7 +310,7 @@ describe("static", () => {
   const swap = (from: string, to: string) => { expect(source).toContain(from); return source.replace(from, to); };
   const STEP1 = "begin 1 'where the service runs";
   const CRED_STAT = `x - stat -c '%F|%a|%U|%G|%h|%s|%Y' -- "$CRED"`;
-  const DECL_END = "R_OUT= R_P= R_T= R_LN= R_S= R_V=";
+  const DECL_END = "R_OUT= R_P= R_T= R_H= R_LN= R_S= R_V=";
   const round1: Record<string, () => string> = {
     "find -delete": () => after(STEP1, 'x - find "$HOME_DIR" -name auth.json -delete'),
     "systemctl mask": () => after(STEP1, "x - systemctl mask engineering-cockpit.service"),
@@ -311,9 +336,22 @@ describe("static", () => {
     "export LD_PRELOAD": () => after(STEP1, "export LD_PRELOAD=/tmp/x.so"),
     "function that executes \"$@\"": () => after(STEP1, 'r() { "$@"; }'),
   };
-  if (process.env.DEBUG_MUT) for (const [name, make] of [...Object.entries(round1), ...Object.entries(round2)]) console.log("MUT", name, "=>", JSON.stringify(violations(make())));
   for (const [name, make] of Object.entries(round1)) test(`round 1 mutation is rejected: ${name}`, () => { expect(violations(make()).length).toBeGreaterThan(0); });
   for (const [name, make] of Object.entries(round2)) test(`round 2 mutation is rejected: ${name}`, () => { expect(violations(make()).length).toBeGreaterThan(0); });
+  const round3: Record<string, () => string> = {
+    "raw value laundered through the validator": () => after(STEP1, 'ok name "${R_S#*=}"; put h1-cockpit-env.txt "k=$OKV"'),
+    "credential path split by empty quotes": () => after(STEP1, '[ -s "$HOME_DIR/.codex/auth"".json" ]'),
+    "credential path with a quote inside the name": () => after(STEP1, '[ -s "$HOME_DIR/.codex/a"uth.json ]'),
+    "token path with a quote inside the name": () => after(STEP1, '[ -s "$HOME_DIR/.config/engineering-cockpit/tok"en ]'),
+    "TOOLS_OK reassigned": () => after(STEP1, "TOOLS_OK=' realpath msb stat grep wc cut'"),
+    "OUT reassigned after mkdir": () => after(STEP1, 'OUT="$HOME_DIR"'),
+    "FILE=.profile and put": () => after(STEP1, 'FILE=.profile; put "$FILE" x'),
+    "launcher directories widened to .codex and .claude with /*": () => swap('for D in sandboxes/agent bin .local/bin; do', 'for D in sandboxes/agent bin .local/bin .codex .claude; do').replace('"$HOME_DIR/$D"/*sandbox*.sh', '"$HOME_DIR/$D"/*'),
+    "HOME_DIR pointed at another repository": () => after(STEP1, 'HOME_DIR=/srv/other-repo'),
+    "the same through lstrip": () => swap('lstrip() { R_S=$1;', 'lstrip() { HOME_DIR=/srv/other-repo; R_S=$1;'),
+  };
+  if (process.env.DEBUG_MUT) for (const [name, make] of [...Object.entries(round1), ...Object.entries(round2), ...Object.entries(round3)]) console.log("MUT", name, "=>", JSON.stringify(violations(make())));
+  for (const [name, make] of Object.entries(round3)) test(`review 3 mutation is rejected: ${name}`, () => { expect(violations(make()).length).toBeGreaterThan(0); });
   test("the 21 mutations of rounds 1 and 2 are all there", () => { expect(Object.keys(round1).length + Object.keys(round2).length).toBe(21); });
   test("more mutations: lines out, raw values out, other files, undeclared variables, the executor, subshells", () => {
     const more = [
@@ -512,7 +550,7 @@ describe("stand-in Arch host", () => {
     expect(creds).toContain("credential_files_stated=3");
     expect(await read("step7-capacity.txt")).toBe("mode=TEST\ncpus=" + (await read("step7-capacity.txt")).split("cpus=")[1]!.split("\n")[0] + "\nMemTotal_kB=4000000\nMemAvailable_kB=3000000\npsi_cpu_some avg10=0.10 avg60=0.20 avg300=0.30\npsi_cpu_full avg10=0.00 avg60=0.00 avg300=0.00\npsi_memory_some avg10=0.10 avg60=0.20 avg300=0.30\npsi_memory_full avg10=0.00 avg60=0.00 avg300=0.00\npsi_io_some avg10=0.10 avg60=0.20 avg300=0.30\npsi_io_full avg10=0.00 avg60=0.00 avg300=0.00\n");
     expect(await read("step8-vmm.txt")).toBe("mode=TEST\nvmm_process=msb rss_kb=4096\nvmm_process=qemu-system rss_kb=2048\nvmm_processes=2\n");
-    expect(await read("h1-cockpit-env.txt")).toMatch(/^mode=TEST\ncockpit_env type=regular_file mode=600 .*\nCOCKPIT_DATA_DIR=present value=\/srv\/cockpit-data\nCOCKPIT_DATA_DIR_lines=1 other_key_lines=4\n$/);
+    expect(await read("h1-cockpit-env.txt")).toMatch(/^mode=TEST\ncockpit_env type=regular_file mode=600 .*\nCOCKPIT_DATA_DIR=present value_format=unrecognised\nCOCKPIT_DATA_DIR_lines=1 other_key_lines=4\n$/); // a line with an unclosed quote
     expect(await read("h3-bun-msb.txt")).toBe(`mode=TEST\nbun path=${f.bin}/bun target=${f.bin}/bun target_in_git_tree=no owner=root mode=755 target_owner=root target_mode=755\nmsb path=${f.bin}/msb target=${f.bin}/msb target_in_git_tree=no owner=root mode=755 target_owner=root target_mode=755\n`);
     expect(await read("h4-home-git.txt")).toBe("mode=TEST\nhome_inside_work_tree=false git_exit=128\n");
     // what was executed: credentials and the hard-linked launcher only received stat; nothing outside the closed lists
@@ -545,6 +583,8 @@ describe("stand-in Arch host", () => {
       ['COCKPIT_DATA_DIR="/srv/x\nPLANT-ML"\n', "COCKPIT_DATA_DIR=present value_format=unrecognised"],
       ["  COCKPIT_DATA_DIR=/srv/indented\n", "COCKPIT_DATA_DIR=present value=/srv/indented"],
       ["PLANTKEY_ONLY=PLANT-V\n", "COCKPIT_DATA_DIR=absent"],
+      ['API_BLOB="x\nCOCKPIT_DATA_DIR=/srv/PLANT-INNER\nend"\n', "COCKPIT_DATA_DIR=present value_format=unrecognised"], // review 3, finding 3
+      ["COCKPIT_DATA_DIR=/srv/PLANT-SQ\nNOTE='unclosed\n", "COCKPIT_DATA_DIR=present value_format=unrecognised"],
     ];
     let k = 0;
     for (const [env, expected] of cases) {
@@ -553,7 +593,7 @@ describe("stand-in Arch host", () => {
       const h1 = await readFile(join(out, "h1-cockpit-env.txt"), "utf8");
       expect(h1).toContain(expected);
       const all = await allText(out, result.stdout + result.stderr);
-      for (const planted of ["PLANT-Q", "PLANT-SP", "PLANT-ML", "PLANTKEY", "PLANT-V"]) expect({ env, planted, leaked: all.includes(planted) }).toEqual({ env, planted, leaked: false });
+      for (const planted of ["PLANT-Q", "PLANT-SP", "PLANT-ML", "PLANTKEY", "PLANT-V", "PLANT-INNER", "PLANT-SQ"]) expect({ env, planted, leaked: all.includes(planted) }).toEqual({ env, planted, leaked: false });
     }
   });
   test("cockpit.env that is a symbolic or hard link is not read", async () => {
@@ -579,6 +619,24 @@ describe("stand-in Arch host", () => {
     expect(rows["4"]).toBe("NOT_VERIFIED tool_missing_or_inside_a_git_tree_msb");
     expect(rows["5"]).toBe("NOT_VERIFIED tool_missing_or_inside_a_git_tree_grep");
     expect(await readFile(join(out, "h3-bun-msb.txt"), "utf8")).toMatch(/msb path=\S+ target=\S+ target_in_git_tree=yes/);
+  });
+  test("finding 2 (review 3): an exported bash function named like a tool never runs (bash as sh)", async () => {
+    const f = await hostFixture("arch-bashfunc");
+    await mkdir(join(work, "bash-as-sh"), { recursive: true }); await symlink(Bun.which("bash")!, join(work, "bash-as-sh", "sh")).catch(() => {});
+    const body = `() { printf 'FUNC-RAN\\n' >> '${f.log}'; echo msb 0.3.0; }`;
+    const out = join(f.root, "out");
+    const result = await sh(["--out", out], { ...f.env, "BASH_FUNC_msb%%": body, "BASH_FUNC_grep%%": body, "BASH_FUNC_command%%": body }, work, join(work, "bash-as-sh", "sh"));
+    expect(await readFile(f.log, "utf8")).not.toContain("FUNC-RAN");
+    expect(result.code).toBe(3); // unset -f removed them; the real (fake) binaries answered
+  });
+  test("finding 5 (review 3): a launcher directory whose resolved path differs (link higher up) is not read", async () => {
+    const f = await hostFixture("arch-dirlink");
+    const elsewhere = join(f.root, "elsewhere"); await mkdir(join(elsewhere, "agent"), { recursive: true });
+    await writeFile(join(elsewhere, "agent", "other-sandbox.sh"), "msb run PLANT-DIRLINK\n");
+    await rm(join(f.home, "sandboxes"), { recursive: true }); await symlink(elsewhere, join(f.home, "sandboxes"));
+    const out = join(f.root, "out"); await sh(["--out", out], f.env);
+    expect(await readFile(join(out, "step5-launchers.txt"), "utf8")).toContain("launchers_found=1 not_read_hard_link=1 skipped_symbolic_link=2");
+    expect((await callsOf(f.log)).filter(c => c.includes("other-sandbox"))).toEqual([]);
   });
   test("a realpath that is a link, or lies in a Git tree, stops the collector before anything else", async () => {
     const f = await hostFixture("arch-realpath");

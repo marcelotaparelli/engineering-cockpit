@@ -21,6 +21,9 @@
 #  * HUM01_TEST=1 is the test mode: uid 0 and the hooks HUM01_OS_RELEASE, HUM01_PROC are accepted, and every output file
 #    starts with mode=TEST.
 
+# Exported bash functions (BASH_FUNC_name%%) would shadow these names even under sh: drop them before anything runs.
+unset -f command printf cd umask realpath systemctl stat grep cut wc cat ps nproc git msb sha256sum date id mkdir 2>/dev/null
+
 # >>> declared variables (the static check accepts assignments to these names only)
 NL='
 '
@@ -36,16 +39,16 @@ step8-vmm.txt
 h1-cockpit-env.txt
 h3-bun-msb.txt
 h4-home-git.txt'
-PRINT=no MODE=HOST OUT= OS_RELEASE=/etc/os-release PROC=/proc HOME_DIR=${HOME:-/nonexistent} ENV_FILE= TOOLS_OK= IS_ARCH=no
-ANY_NV=0 STEP= FILE= T= TN= D= L= W= CRED= LINE= OKV= OKW= OKS= LINKS= XDEST= XRC=0
+PRINT=no MODE=HOST OUT= OS_RELEASE=/etc/os-release PROC=/proc HOME_DIR=${HOME:-/nonexistent} TOOLS_OK= IS_ARCH=no
+ENV_FILE="$HOME_DIR/.config/engineering-cockpit/cockpit.env"
+ANY_NV=0 STEP= Q=0 T= TN= D= L= W= CRED= LINE= OKV= OKW= OKS= LINKS= XDEST= XRC=0
 N=0 N2=0 A=0 B=0 C=0 CERR=0 SKIP_LINK=0 SKIP_HARD=0 HEADERS=0
 C_RUNNING=0 C_STOPPED=0 C_CREATED=0 C_PAUSED=0 C_EXITED=0 C_ERROR=0 C_OTHER=0
-R_OUT= R_P= R_T= R_LN= R_S= R_V=
+R_OUT= R_P= R_T= R_H= R_LN= R_S= R_V=
 # <<< declared variables
 set -u
 set -f
 umask 077
-ENV_FILE="$HOME_DIR/.config/engineering-cockpit/cockpit.env"
 
 # x <- | MANIFEST.sha256> <command> [arguments]: the only executor. With --print it shows the command and runs nothing.
 # Otherwise stdin is /dev/null, stderr is discarded, stdout goes to R_OUT (-) or to the manifest, the exit status to XRC.
@@ -102,6 +105,13 @@ ok() { # ok <num|dec|name|path> <value>: OKV = the value when it has only the ch
   [ "${#2}" -le 200 ] || return 1
   OKV=$2
 }
+odd() { # odd <line> <quote character>: true when the line holds an odd number of that character
+  R_S=$1
+  N2=0
+  while [ -n "$R_S" ]; do case $R_S in *"$2"*) R_S=${R_S#*"$2"}; N2=$((N2 + 1)) ;; *) break ;; esac; done
+  case $N2 in *[13579]) return 0 ;; esac
+  return 1
+}
 lstrip() { R_S=$1; R_S=${R_S#"${R_S%%[! 	]*}"}; }
 parse_stat() { # parse_stat <%F|%a|%U|%G|%h|%s|%Y>: OKS = validated fields, LINKS = hard link count
   R_S=$1
@@ -138,11 +148,16 @@ fi
 if [ "$PRINT" = yes ]; then
   printf '%s\n' 'HUM-01 collector: the commands below are executed in this order; none is executed now. <...> is known only then.' \
     'Every output line is built from counts, closed-vocabulary words and validated paths by this script.' \
+    'unset -f of every tool name; command -V of each (a shell function or alias stops the collector)' \
     'tools: command -v realpath, then test -e <each parent of it>/.git (it must not be a link)' \
     'for each T in systemctl stat grep cut wc cat ps nproc git msb sha256sum date id mkdir:' \
     '  command -v T; realpath -- <its path>; test -e <each parent of both paths>/.git (a tool in a Git tree is not used)'
   OUT=${OUT:-<parent>/<out>}
 else
+  for T in command printf cd umask realpath systemctl stat grep cut wc cat ps nproc git msb sha256sum date id mkdir; do
+    x - command -V "$T"
+    case $R_OUT in *unction*|*alias*) die "refusing: $T is a shell function or alias; use a clean environment (docs/arch/hum-01.md)" ;; esac
+  done
   x - command -v realpath
   R_P=$R_OUT
   if [ -f "$R_P" ] && [ ! -L "$R_P" ] && ! in_git_tree "$R_P" && cd -P "${R_P%/*}/" && ! in_git_tree "$PWD"; then TOOLS_OK=' realpath'; fi
@@ -176,7 +191,9 @@ if [ "$PRINT" = no ]; then
 fi
 x - mkdir -m 700 -- "$OUT"
 [ "$XRC" -eq 0 ] || die 'cannot make the output directory'
-for FILE in $FILES; do put "$FILE" "mode=$MODE"; done
+put status.tsv "mode=$MODE"; put REPORT.md "mode=$MODE"; put step1-unit.txt "mode=$MODE"; put step4-msb.txt "mode=$MODE"
+put step5-launchers.txt "mode=$MODE"; put step6-credentials.txt "mode=$MODE"; put step7-capacity.txt "mode=$MODE"; put step8-vmm.txt "mode=$MODE"
+put h1-cockpit-env.txt "mode=$MODE"; put h3-bun-msb.txt "mode=$MODE"; put h4-home-git.txt "mode=$MODE"
 put REPORT.md '# HUM-01 report: counts, closed-vocabulary words and validated paths only'
 [ "$MODE" = HOST ] || put REPORT.md 'MODO DE TESTE (HUM01_TEST=1): NOT a reading of a real host'
 put REPORT.md 'Steps 2 and 3 (service doctor, f1-accept real-readonly) are outside this collector: docs/arch/hum-01.md.'
@@ -283,15 +300,19 @@ launcher() { # launcher <directory key>: stat and line counts of "$L"; never its
   put step5-launchers.txt "$LINE"
 }
 begin 5 'launchers (A3, ADR-0011 H5): stat and counts of fixed patterns per line; no text, no variable name, no volume source'
-if need stat grep wc; then
+if need stat grep wc realpath; then
   N=0
   if [ "$PRINT" = yes ]; then
-    printf '  for each L = ~/sandboxes/agent/*sandbox*.sh, ~/bin/*sandbox*.sh, ~/.local/bin/*sandbox*.sh that is a regular file, not a link, in a directory that is not a link:\n'
+    printf '  for each L = ~/sandboxes/agent/*sandbox*.sh, ~/bin/*sandbox*.sh, ~/.local/bin/*sandbox*.sh that is a regular file, not a link, in a directory whose resolved path is the expected one:\n'
     L='<L>'
     launcher print
   else
+    x - realpath -- "$HOME_DIR"
+    R_H=${R_OUT%/}
     for D in sandboxes/agent bin .local/bin; do
-      if [ -L "$HOME_DIR/$D" ]; then SKIP_LINK=$((SKIP_LINK + 1)); continue; fi
+      x - realpath -- "$HOME_DIR/$D"
+      [ "$XRC" -eq 0 ] || continue
+      if [ "$R_OUT" != "$R_H/$D" ]; then SKIP_LINK=$((SKIP_LINK + 1)); continue; fi
       set +f
       for L in "$HOME_DIR/$D"/*sandbox*.sh; do
         set -f
@@ -412,13 +433,15 @@ if need stat grep cut; then
       [ "$XRC" -eq 0 ] || CERR=1
       R_V=
       for R_LN in $R_OUT; do
+        odd "$R_LN" '"' && Q=1
+        odd "$R_LN" "'" && Q=1
         lstrip "$R_LN"
         case $R_S in COCKPIT_DATA_DIR=*) R_V=${R_S#COCKPIT_DATA_DIR=} ;; esac
       done
       if [ "$CERR" -ne 0 ]; then status NOT_VERIFIED cockpit_env_count_or_read_failed
       else
         if [ "$B" -eq 0 ]; then put h1-cockpit-env.txt 'COCKPIT_DATA_DIR=absent'
-        elif ok path "$R_V"; then put h1-cockpit-env.txt "COCKPIT_DATA_DIR=present value=$OKV"
+        elif [ "$Q" -eq 0 ] && ok path "$R_V"; then put h1-cockpit-env.txt "COCKPIT_DATA_DIR=present value=$OKV"
         else put h1-cockpit-env.txt 'COCKPIT_DATA_DIR=present value_format=unrecognised'; fi
         put h1-cockpit-env.txt "COCKPIT_DATA_DIR_lines=$B other_key_lines=$((A - B))"
         status OBSERVED 'COCKPIT_DATA_DIR and key count; no key name, no other value'
