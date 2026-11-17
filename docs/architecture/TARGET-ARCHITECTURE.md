@@ -1,7 +1,7 @@
 # Engineering Cockpit — Arquitetura-alvo
 
-**Data:** 2026-11-17 · **Base:** `develop` `6cdab84` · **Estado:** proposta para aprovação
-**Documentos irmãos:** [ARCHITECTURE-AUDIT](ARCHITECTURE-AUDIT.md) · [MASTER-EXECUTION-PLAN](MASTER-EXECUTION-PLAN.md) · [MULTI-AGENT-EXECUTION](MULTI-AGENT-EXECUTION.md) · [TASK-BACKLOG](TASK-BACKLOG.md) · [DECISIONS](DECISIONS.md)
+**Data:** 2026-11-17 (revisão 2) · **Base:** `develop` `6cdab84` · **Estado:** direção aprovada para planejamento, com as condições de [DECISIONS §0](DECISIONS.md); nada implementado
+**Documentos irmãos:** [ARCHITECTURE-AUDIT](ARCHITECTURE-AUDIT.md) · [MASTER-EXECUTION-PLAN](MASTER-EXECUTION-PLAN.md) · [MULTI-AGENT-EXECUTION](MULTI-AGENT-EXECUTION.md) · [TASK-BACKLOG](TASK-BACKLOG.md) · [DECISIONS](DECISIONS.md) · [FIRST-WAVE](FIRST-WAVE.md)
 
 ## 1. Tese
 
@@ -62,6 +62,9 @@ Regras de fronteira:
 | Serviço → credenciais | o Cockpit **nunca** abre arquivo de credencial; registra e verifica a conta, não faz login | desenho da branch de perfis [V]; manter |
 | Agente → ação | o que executa sem perguntar é definido por política **enviada pelo Cockpit**, não pela configuração da VM | **novo** (DA-12, SEC-03) |
 | Orquestrador externo → Cockpit | só pela API do plano de controle; nunca pelo banco | **novo** (DA-07) |
+| Cockpit ↔ Forge (DH-01) | o Cockpit supervisiona, controla e admite; **não** prioriza, não mantém grafo de tarefas, não reparte orçamento de tokens, não escolhe modelo, não repara. Isso é do Forge | **decidido** |
+| Segurança ↔ modelo (DH-05) | nenhum controle é texto de prompt. O que restringe é mecanismo: isolamento da VM, sandbox e permissões do CLI definidos pelo Cockpit, recusa no servidor, aprovação com conteúdo completo | **decidido**; SEC-02, SEC-03 |
+| Cobrança (ajuste 5) | nenhum envio com chave de API ou com método indeterminado sem escolha explícita do operador, registrada | **decidido**; DA-19, SEC-06 |
 
 ## 3. Modelo de domínio
 
@@ -111,21 +114,20 @@ Hoje cada branch acopla-se ao servidor de um jeito (campo de opção, `WeakMap`,
 // src/module.ts — esboço do contrato; o desenho final é a tarefa SEAM-01
 export interface CockpitModule {
   readonly id: string;                      // "vm-manager"
-  readonly flag?: string;                   // "COCKPIT_VM_MANAGER"; ausente = sempre ligado
+  readonly flag?: string;                   // recurso em COCKPIT_FEATURES; ausente = sempre ligado
   routes(ctx: ModuleContext): readonly Route[];        // mesma autenticação, CSRF e nonce do núcleo
   assets?(): readonly string[];             // arquivos de public/ servidos quando o módulo está ligado
-  attention?(): readonly AttentionItem[];   // o que "precisa de você"
-  vmFacets?(vm: VmRef): Record<string, unknown>;       // dados do módulo no cartão da VM
-  guard?(change: VmChange): readonly Blocker[];        // veto a mudanças (execução viva, órfão, reserva)
-  health?(): ModuleHealth;
   close?(): void | Promise<void>;
 }
 ```
 
-- `guard` resolve a duplicação encontrada entre VM Manager e perfis: **um** lugar decide "pode mexer nesta VM agora?".
-- `vmFacets` resolve as três noções de "estado da VM": um registro, várias facetas.
-- `attention` mantém uma única fila "precisa de você".
-- No frontend, o equivalente é um registro de telas (`Views.register`), rotas por hash e `core.js` com os utilitários hoje globais (SEAM-02).
+A interface nasce com esses cinco membros, que é o que os três módulos existentes usam. Ganchos previstos, que só entram quando o primeiro módulo precisar deles (revisão 2, ajuste 7):
+
+- `guard(change)`: veto a mudanças numa VM. Resolve a duplicação entre VM Manager e perfis (INT-03): **um** lugar decide "pode mexer nesta VM agora?".
+- `vmFacets(vm)`: dados do módulo no cartão da VM. Resolve as três noções de "estado da VM".
+- `attention()`: itens da fila "precisa de você". `health()`: saúde do módulo.
+
+No frontend, o equivalente é um registro de telas (`Views.register`), rotas por hash e `core.js` com os utilitários hoje globais (SEAM-02).
 
 ### 4.2 Mapa
 
@@ -215,8 +217,9 @@ Mantém o desenho da branch (plano emitido pelo servidor, uso único, frase de c
 | Capacidade | Como | Condição |
 | --- | --- | --- |
 | Iniciar, parar, reiniciar | `msb start/stop` pela lista de permissão | sintaxe confirmada no Arch (HUM-01) |
+| Parar como **cerca** | `stop` é permitido numa VM cujo único trabalho vivo é uma execução `unknown`; a confirmação lista as execuções que serão encerradas. É o que produz a evidência exigida por DA-11 | REL-01a, INT-02 |
 | Criar | launcher do operador fixado por hash | só se existir caminho não interativo; senão continua manual |
-| Excluir | confirmação digitada + lista do que será apagado | nunca com execução ativa, aprovação pendente, órfão ou VM reservada |
+| Excluir | confirmação digitada + lista do que será apagado | nunca com execução ativa ou `unknown` ainda sem evidência de término, aprovação pendente, órfão ou VM reservada |
 | Inspecionar e configurar | `msb list` + facetas dos módulos | — |
 | Associar a projeto e worktree | VM ↔ projeto pelo nome; **worktree como "projeto derivado"** (DH-07) | decisão sobre um escritor por worktree |
 | Associar a perfil | `create` chama a resolução de perfil; `delete` desfaz o vínculo | INT-03 |
@@ -231,7 +234,8 @@ Mantém o desenho da branch de perfis e fecha o que falta:
 - **Perfis independentes** por provider (pessoal, profissional), diretório 0700 por perfil, sem cópia de credencial; uma VM monta **só** o seu perfil.
 - **Perfil padrão** por provider para VMs novas, aplicado na criação pelo VM Manager.
 - **Estado de autenticação** como faceta da VM, com o que cada verificação realmente prova (o `auth status` do Claude não valida o token: a tela diz "token presente", não "autenticado").
-- **Proteção contra cobrança por API:** tipo de cobrança por perfil (`subscription`/`api_key`), recusa por padrão quando o método observado diverge. Vale para Codex e Claude, **com ou sem perfil** (AUTH-01). É condição para habilitar.
+- **Guarda de cobrança (DA-19, SEC-06):** fica no **núcleo**, não no módulo de contas, e vale com qualquer flag desligada. Antes de enviar, o Cockpit lê o método de autenticação da VM; chave de API ou método indeterminado resultam em recusa. A exceção é uma escolha explícita do operador por VM, com confirmação digitada, registrada e visível no cartão da VM. Como o método é lido em cada CLI, e se é possível lê-lo antes do primeiro envio, é o que PROV-05 responde.
+- **Tipo de cobrança por perfil** (`subscription`/`api_key`, AUTH-01): camada acima da guarda; recusa quando o método observado diverge do declarado no perfil.
 - **Sem mistura:** conversa presa ao perfil em que começou; troca de vínculo exige VM sem trabalho vivo.
 - **Renovação:** o Cockpit não renova nada. O risco de duas VMs renovarem o mesmo `auth.json` sobre virtiofs é verificado no Arch antes de habilitar (HUM-02).
 
@@ -274,12 +278,12 @@ Sem pilha externa. Tudo é leitura local, mostrada no Mission Control e, quando 
 | Tema | Hoje | Alvo |
 | --- | --- | --- |
 | Local | `<checkout>/data` [V] | `$XDG_STATE_HOME/engineering-cockpit/` (padrão novo quando instalado como serviço), 0700, **fora** de qualquer árvore montada em VM |
-| Arquivos | 3 bancos em `develop`, 6 com as branches | `runtime.sqlite` (operação + memória), `ledger.sqlite` (registro de decisões), `grants.sqlite`, registro de perfis. `cockpit-<modo>.sqlite` deixa de ser gravado em runtime; `vm-audit` e `autopilot` não nascem como bancos próprios |
+| Arquivos | 3 bancos em `develop`, 6 com as branches | `runtime.sqlite` (operação, memória e registro de decisões), `grants.sqlite`, registro de perfis. `cockpit-<modo>.sqlite` deixa de ser gravado em runtime; `vm-audit` e `autopilot` não nascem como bancos próprios |
 | Convenção | cada store reimplementa `application_id`, schema exato, permissões | um utilitário comum de store (`open`, impressão digital, migração transacional, 0600) |
 | Pragmas | padrões do SQLite + `secure_delete` | WAL + `synchronous=NORMAL` + `busy_timeout` (REL-05), **depois** de o backup existir e de revisar o efeito na checagem de posse por `/proc` |
 | Migração | automática, no lugar, sem cópia | cópia verificada automática antes de migrar (DATA-02); teste com fixture de banco real anonimizado (DATA-04) |
 | Backup | inexistente | `./scripts/cockpit backup` (`VACUUM INTO` por banco, manifesto com SHA-256, `integrity_check`) e `restore` que recusa com o serviço vivo (DATA-01) |
-| Registro de decisões | três trilhas; journal sem ator | `ledger.sqlite` append-only com encadeamento por hash: quem, quando, o quê, HMAC da entrada exata; espelhado no journald; fora da retenção (SEC-04) |
+| Registro de decisões | três trilhas; journal sem ator | tabela append-only em `runtime.sqlite`, com encadeamento por hash: quem, quando, o quê, HMAC da entrada exata; cabeça espelhada no journald; fora da retenção (SEC-04). Não é um banco novo (revisão 2) |
 | Posse do banco | varredura de `/proc` | manter agora; `flock` em arquivo auxiliar como melhoria (REL-07) |
 
 ## 7. Execução, recuperação e streaming
@@ -305,24 +309,48 @@ stateDiagram-v2
   unknown --> completed : evidência
   unknown --> failed : evidência
   unknown --> interrupted : evidência
-  unknown --> abandoned : decisão do operador (novo)
+  unknown --> abandoned : evidência de término + decisão do operador (novo)
   completed --> [*]
   failed --> [*]
   interrupted --> [*]
   abandoned --> [*]
 ```
 
-Mudanças (REL-01, dependem de DH-04):
+Mudanças (desenho em REL-01a, código em REL-01; DH-04 aprovada com ressalva):
 
-- `unknown` **mantém a exclusividade do projeto** (exceto quando a VM está comprovadamente parada) até reconciliar ou até o operador abandonar. Hoje um segundo agente pode começar no mesmo projeto com o primeiro possivelmente vivo.
+- `unknown` **mantém a exclusividade do projeto** e bloqueia operações conflitantes: novo envio no mesmo projeto, troca de vínculo de perfil, exclusão da VM. Hoje um segundo agente pode começar no mesmo projeto com o primeiro possivelmente vivo.
 - `dispatch_unconfirmed` mantém o vínculo em memória para que um `run.started` tardio seja associado.
-- `abandoned` é terminal, exige ação explícita do operador e fica no registro de decisões. Não é sucesso nem falha.
+- **"Ciente"** (`acknowledged_at`) só silencia o aviso. Não libera nada.
+- **`abandoned` não é evidência de término.** A transição `unknown → abandoned` só existe quando há, registrada, uma evidência de que o escritor acabou. A decisão do operador é necessária e não é suficiente.
+
+**Evidências de término aceitas** (vocabulário fechado, gravado com fonte e hora):
+
+| Evidência | Fonte | Aceita |
+| --- | --- | --- |
+| turno terminal | resposta do provider na reconciliação | sim; leva ao estado real (`completed`, `failed`, `interrupted`), não a `abandoned` |
+| interrupção confirmada | o provider confirma a interrupção daquele turno | sim |
+| VM parada | a descoberta observa a VM `Stopped` depois do início da execução, por qualquer causa | sim: é a cerca |
+| VM recriada | a identidade da instância mudou | sim, se `msb list` der como distinguir instâncias (a confirmar em HUM-01, A6) |
+| transporte morto | o processo `msb exec` do ledger (pid + `start_ticks`) não existe mais | **não**, até HUM-03 provar que o CLI dentro da VM morre junto (A7) |
+| palavra do operador | — | **nunca** |
+
+**Cerca (fencing).** O risco de `unknown` é um segundo escritor nos arquivos do projeto. Um token lógico não o impede: o escritor antigo grava no sistema de arquivos, que não confere token. A cerca tem de ser física, e a única disponível hoje sem superfície nova é **parar a VM**: pelo terminal do operador (o Cockpit só observa o estado) ou, quando habilitado, pelo `stop` do VM Manager com confirmação. Matar o processo do CLI dentro da VM por um comando fixo seria uma cerca mais fina, mas abre um comando novo de execução na VM; fica como alternativa a avaliar em REL-01a, com revisão de segurança.
+
+**Recuperação segura depois da cerca:**
+
+1. O prompt da execução abandonada nunca é reenviado. Recomeçar é um envio novo, explícito, do operador.
+2. Aprovações pendentes daquela execução expiram e não podem mais ser decididas.
+3. Eventos tardios da execução abandonada são descartados e contados (o CAS de `lifecycle_version` já garante isso).
+4. A próxima sessão no projeto mostra um aviso com fonte: "execução abandonada em tal hora; a árvore de trabalho pode conter alterações parciais". O aviso fica até o operador dar ciência.
+5. Tudo vai para o registro de decisões: evidência, quem decidiu, quando.
+
+**Custo conhecido:** depois de um restart do serviço com execuções do Claude em voo, cada projeto afetado fica bloqueado até a VM ser parada e iniciada, porque o Claude não oferece reconciliação. O gatilho para relaxar é A7.
 
 ### 7.2 Recuperação
 
 | Situação | Comportamento-alvo |
 | --- | --- |
-| Restart do serviço com run em voo | como hoje: `unknown`, nada reenviado; o projeto continua bloqueado até decisão |
+| Restart do serviço com run em voo | como hoje: `unknown`, nada reenviado; o projeto continua bloqueado até haver evidência de término (§7.1) |
 | Falha ao tratar um evento | o run vai para `unknown(event_handling_failed)` e aparece; nunca fica "trabalhando" em silêncio (REL-03) |
 | Ledger de processos ilegível | envio recusado (falha fechada), não liberado (REL-02) |
 | Uma VM em estado desconhecido | só ela fica `unknown` e não operável; as outras seguem (REL-04) |
@@ -388,6 +416,8 @@ O que fica **fora** do Cockpit de propósito: prioridade entre tarefas, caminho 
 
 Enquanto o Forge não existir como contrato (DH-08), o "orquestrador" é o operador com a tela do Mission Control, e o processo de desenvolvimento usa a regra da [MULTI-AGENT-EXECUTION §14](MULTI-AGENT-EXECUTION.md). Não se constrói um motor local para ocupar esse lugar.
 
+**Revisão 2 (DH-01 aprovada, ajuste 7):** a divisão acima está decidida. `control-plane.v1` e a admissão automática (ORCH-01, ORCH-02) **não são construídos sem consumidor**: entram quando o Forge, ou um cliente do próprio operador, for usá-los. Até lá a admissão é a regra de um escritor por projeto, que já existe, mais `unknown` bloqueando.
+
 ## 9. Frontend
 
 Continua JS puro, sem build e sem dependências (DA-14). Mudanças estruturais, na ordem:
@@ -404,7 +434,7 @@ Regras de interface que viram teste: cartão de aprovação sem detalhes **não*
 
 | Tema | Alvo |
 | --- | --- |
-| Instalação | `service install --release <tag>`: copia a árvore da tag para um diretório do operador fora das montagens, confere `artifact --check`, grava a unidade apontando para a cópia; `doctor` recusa raiz ou dados visíveis a VM (SEC-01) |
+| Instalação | `service install --release <tag>`: copia a árvore da tag para um diretório do operador fora das montagens, confere `artifact --check`, grava a unidade apontando para a cópia; `doctor` recusa raiz ou dados visíveis a VM (SEC-01). A instalação atual **não é migrada** sem HUM-01 arquivada, backup verificado e volta ensaiada em instância isolada (DH-03) |
 | Unidade systemd | mantém `KillMode=process`, `NoNewPrivileges`, `UMask=0077`; acrescenta só o endurecimento que o `msb` tolerar, testado no Arch (SEC-05) |
 | Binários | `msb` e `bun` por caminho absoluto gravado na instalação, com dono e modo conferidos |
 | Flags | uma tabela única de recursos (`COCKPIT_FEATURES=vm-manager,accounts,…`) aceita no arquivo de ambiente do serviço; hoje são três variáveis e só parte entra em `SERVICE_ENV_KEYS` [V] |
@@ -422,11 +452,12 @@ Detalhe, alternativas e o que depende do operador em [DECISIONS](DECISIONS.md).
 | DA-01 Plataforma | manter Bun/TS/SQLite/zero dependências | dependência de um runtime jovem, mitigada por versão fixada e gate |
 | DA-02 Forma | monólito modular com costura | disciplina de contrato em vez de isolamento por processo |
 | DA-03 Instalação | release imutável, dados fora do repositório | um passo a mais no upgrade |
-| DA-05 Memória | frentes + notas append-only no banco de runtime | schema v7; o operador precisa escrever o objetivo |
+| DA-05 Memória | frentes + notas append-only no banco de runtime | schema v8; o operador precisa escrever o objetivo |
 | DA-06 Controle | híbrido, estruturado primeiro | recursos exclusivos de TUI ficam fora por ora |
 | DA-07 Escalonador | admissão no Cockpit, política no orquestrador, contrato de fio | sem automação de prioridade até existir orquestrador |
 | DA-08 Autopilot | extrair o núcleo, não integrar o motor | ~1 400 linhas da branch não entram |
-| DA-11 `unknown` | bloqueia o projeto; saída `abandoned` | mais atrito depois de uma queda, em troca do invariante de um escritor |
-| DA-12 Aprovação | fail-closed de ponta a ponta + política enviada pelo Cockpit | mais pedidos de aprovação no dia a dia |
+| DA-11 `unknown` | bloqueia o projeto; `abandoned` só com evidência de término; a cerca é parar a VM | mais atrito depois de uma queda, em troca do invariante de um escritor |
+| DA-12 Aprovação | fail-closed de ponta a ponta + política enviada pelo Cockpit; nenhum controle por texto de prompt | mais pedidos de aprovação no dia a dia |
+| DA-19 Cobrança | guarda no núcleo; chave de API ou método indeterminado recusados sem escolha explícita | uma VM de método ilegível fica bloqueada até o operador escolher |
 | DA-13 Observabilidade | leitura local, sem pilha | sem séries históricas ricas |
 | DA-14 Frontend | JS puro com registro de telas | sem componentes reativos |

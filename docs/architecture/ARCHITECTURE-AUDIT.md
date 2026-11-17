@@ -1,6 +1,7 @@
 # Engineering Cockpit — Auditoria de arquitetura
 
 **Data:** 2026-11-17 · **Base auditada:** `develop` `6cdab8498d9c7f09ee51859287eb66de989174c7` · **Branch deste trabalho:** `docs/architecture-master-plan` (worktree `/worktrees/cockpit-architecture`)
+**Revisão 2 (2026-11-17):** os achados não mudaram. Mudaram só as referências a tarefas, depois da aprovação condicionada do operador ([DECISIONS §0](DECISIONS.md)): FND-02 foi absorvida por FND-03, a guarda de cobrança é SEC-06, e o que exige comando dentro de VM saiu de HUM-01 para HUM-01b.
 **Documentos irmãos:** [TARGET-ARCHITECTURE](TARGET-ARCHITECTURE.md) · [MASTER-EXECUTION-PLAN](MASTER-EXECUTION-PLAN.md) · [MULTI-AGENT-EXECUTION](MULTI-AGENT-EXECUTION.md) · [TASK-BACKLOG](TASK-BACKLOG.md) · [DECISIONS](DECISIONS.md)
 
 ## 0. Como esta auditoria foi feita
@@ -116,7 +117,7 @@ Severidade: **B** bloqueador · **A** alto · **M** médio · **L** baixo. A col
 | S1 | **B** se confirmado no Arch [V+I] | **O serviço roda de dentro de uma árvore Git mutável, visível para a VM de desenvolvimento.** A unidade usa `WorkingDirectory=@ROOT@` e `ExecStart=@ROOT@/scripts/cockpit start`; o launcher prefere `$ROOT/tools/runtime/.../bun` e põe esse diretório no `PATH`; o diretório de dados padrão é `<checkout>/data` | `tools/systemd/cockpit.service:14,19`; `scripts/cockpit:8-11,25`; `src/config.ts:45`. Nesta VM, `/workspace/data/runtime-host` existe, foi modificado em 2026-11-10 e **é gravável daqui** [V por `stat`/`test -w`] | Um agente com prompt injetado na VM de desenvolvimento pode editar `scripts/cockpit` ou `src/` e obter execução no host, como o operador, no próximo restart. Pode também ler ou alterar transcrições e grants. Um `git clean -fdx` em `/workspace` apaga o banco, que o Git ignora | SEC-01, HUM-01 |
 | S2 | **A** [V lado Cockpit; I semântica dos CLIs] | **A aprovação humana não é um portão completo.** Codex recebe só `approvalPolicy:"on-request"`, sem política de sandbox; Claude recebe `--permission-mode default` sem `--settings` controlado. O Cockpit só detecta depois (`unapproved_execution`), e só no Claude | `src/codex-adapter.ts:214,220`; `src/claude-protocol.ts:71-82`; `src/claude-adapter.ts:485-488` | O agente executa sem perguntar tudo o que a configuração **da VM** permitir, e essa configuração pode ser alterada pelo próprio agente. O operador acredita que aprova cada comando | SEC-03 |
 | S3 | **A** [V] | **O cartão de aprovação pode mostrar menos do que será executado, e oferece "Aprovar" sem detalhes.** Comando cortado em 4 096 caracteres, detalhe em 8 KiB com aviso mas botão ativo; `summary` nulo mostra "Detalhes indisponíveis" e mantém "Aprovar"; tipo desconhecido cai em "Aprovar comando"; `file_change` mostra só nomes, sem diff | `src/claude-protocol.ts:216`; `src/claude-adapter.ts:72-75,289`; `public/app.js:407,420,467-469` | Aprovação às cegas ou de conteúdo escondido por preenchimento | SEC-02 |
-| S4 | **M** [V] | Sem proteção contra cobrança por API em `develop`: `apiKeySource` é lido e ignorado; nenhum controle do método de autenticação do Codex | `src/claude-protocol.ts:159`; `src/codex-adapter.ts:170-193` | VM com chave de API fatura em silêncio. A branch de perfis protege o Claude, **não o Codex** (P-AUTH6) | AUTH-01 |
+| S4 | **M** [V] | Sem proteção contra cobrança por API em `develop`: `apiKeySource` é lido e ignorado; nenhum controle do método de autenticação do Codex | `src/claude-protocol.ts:159`; `src/codex-adapter.ts:170-193` | VM com chave de API fatura em silêncio. A branch de perfis protege o Claude, **não o Codex** (P-AUTH6) | SEC-06, AUTH-01 |
 | S5 | **M** [V] | Registro de decisões humanas incompleto e mutável: journal sem ator e sem comando; aprovação atualizada no lugar; comando aprovado do Codex nunca persistido; interrupção sem ator; retenção de 180 dias alcança o registro do Claude | `src/runtime-store.ts:674-677,867-880`; `src/execution.ts:323,684` | Depois de um incidente não dá para provar quem aprovou exatamente o quê | SEC-04 |
 | S6 | **M** [V] | Checagem de órfão antes de enviar falha **aberta**: erro de leitura do ledger vira "sem órfão" (só o `reconcile` usa `strict`) | `src/process-ledger.ts:114-121`; `src/execution.ts:290,349` | Segundo agente ao lado de um órfão no mesmo projeto | REL-02 |
 | S7 | L [V] | Assimetrias de defesa em profundidade: `msb list` herda o ambiente inteiro; argv do Codex sem guarda de VM reservada; `permissionMode` e `kind` ausentes passam; diretórios do `PATH` do serviço só validados por sintaxe; endurecimento systemd mínimo; limite de login não limita | `src/adapter.ts:12-15`; `src/msb-transport.ts:40-44`; `src/claude-adapter.ts:380`; `src/codex-adapter.ts:356`; `src/service.ts:73-94`; `src/local-security.ts:83-88` | superfície residual | SEC-05 |
@@ -196,7 +197,7 @@ MC-1 **não inventa** porcentagem, fase, ETA nem custo, e há testes para isso [
 | O3 | **A** [V] | Sem CI e sem gate confiável: dois testes intermitentes conhecidos seguem em `develop` (a correção de um deles existe só em `feat/auth-profiles-p0`, `9b35c56`) | `tests/frontend.test.ts:754-755`; `docs/f2-prova-provider-real.md:75,184,295` | FND-03, FND-04 |
 | O4 | **A** [V] | Aceite no Arch incompleto: `f1-accept real-readonly` nunca rodou lá; MC-1 e Codex 0.167 ao vivo sem registro | `docs/evidence/` | HUM-01 |
 | O5 | **A** [V] | Master plan e README desatualizados: F4/MC-1 integrado e não registrado; ADR-0004 ausente do plano; D8 ainda "requer decisão" embora implementada; "278/283 testes"; README diz que a F1 está em branch; `docs/mission-control-mc1.md` diz "não integrado" | `docs/master-plan.md:56,113,134`; `README.md:7,16` | FND-05 |
-| O6 | M [V] | `docs/artifact.sha256` muda em 27 de 94 commits e é o único conflito em todo merge testado; lê a árvore de trabalho, não o Git | `src/artifact.ts:9-17` | FND-02 |
+| O6 | M [V] | `docs/artifact.sha256` muda em 27 de 94 commits e é o único conflito em todo merge testado; lê a árvore de trabalho, não o Git | `src/artifact.ts:9-17` | FND-03 |
 | O7 | M [V] | `/api/health` é só vivacidade; sem retenção de logs configurada; o journal nunca é podado | `src/server.ts:286` | OBS-01, REL-06 |
 | O8 | M [V] | Migrações testadas só com banco sintético; sem teste de carga, concorrência prolongada ou histórico longo | `tests/m0b-runtime.test.ts:138-142` | DATA-04, REL-06 |
 | O9 | L [V] | Sem `CLAUDE.md`/`AGENTS.md`; 18 worktrees; mais de 50 documentos no nível superior de `docs/` (198 arquivos rastreados com as evidências), com sete prefixos; arquivos soltos na raiz | — | FND-01, HUM-05 |
@@ -244,8 +245,8 @@ Arquivos que as duas primeiras alteram ao mesmo tempo: `README.md`, `public/app.
 | Seis bancos, três trilhas de auditoria | backup e auditoria fragmentados | DATA-01 cobre todos; SEC-04 unifica o registro de decisões |
 | Três flags independentes, só parte em `SERVICE_ENV_KEYS` | recurso que não liga sob systemd | INT-03 |
 | ~2 100 linhas de runners de homologação em `src/` | inflam o manifesto e o typecheck | STR-01 (baixa prioridade) |
-| Manifesto de artefato versionado por branch | commit e conflito recorrentes | FND-02 |
-| Documentação: mais de 50 documentos de fase, plano único desatualizado | ninguém sabe o estado sem auditar | FND-05; estes seis documentos passam a ser a entrada |
+| Manifesto de artefato versionado por branch | commit e conflito recorrentes | FND-03 (modo de tarefa do gate) |
+| Documentação: mais de 50 documentos de fase, plano único desatualizado | ninguém sabe o estado sem auditar | FND-05; os documentos de `docs/architecture/` passam a ser a entrada |
 | Regras do operador fora do repositório | cada agente novo começa sem elas | FND-01 |
 
 ## 7. Desempenho e limites atuais
@@ -269,14 +270,14 @@ Núcleo de execução e idempotência · máquina de estados com journal transac
 
 ## 10. Pendências que só o Arch resolve
 
-Todas somente leitura, em uma única sessão (HUM-01, roteiro em [MASTER-EXECUTION-PLAN §6](MASTER-EXECUTION-PLAN.md)):
+Todas somente leitura. A1 a A6 em uma sessão só no host (HUM-01, roteiro em [MASTER-EXECUTION-PLAN §6](MASTER-EXECUTION-PLAN.md)); a parte de VM de A4 e A8 em HUM-01b, que precisa de autorização própria; A7 em HUM-03:
 
 | # | Pergunta | Decide |
 | --- | --- | --- |
 | A1 | De qual diretório o serviço instalado roda e onde está o diretório de dados? Esse diretório é montado em alguma VM? | severidade de S1 |
 | A2 | `f1-accept real-readonly` no checkout de instalação | fecha O4 |
 | A3 | `vm-cli-audit`: verbos reais dos launchers, `msb start/stop/remove`, criação sem TTY | vínculo do VM Manager |
-| A4 | `tools/host/auth-audit.sh` níveis 1 e 2 | montagem dos perfis, método de autenticação por VM (S4) |
+| A4 | `tools/host/auth-audit.sh`: nível 1 (host) em HUM-01; nível 2 (uma leitura dentro da VM) em HUM-01b | montagem dos perfis, método de autenticação por VM (S4) |
 | A5 | Capacidade: `nproc`, memória, PSI, cgroup do serviço, processo de VMM por VM (nome, RSS) | regra de capacidade; viabilidade de métricas por VM |
 | A6 | `msb --version`, `msb --help`, vocabulário de estados de `msb list` | B5 |
 | A7 | Matar `msb exec` mata o CLI dentro da VM? | B1; só com VM de teste e autorização (HUM-03) |

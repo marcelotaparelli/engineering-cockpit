@@ -1,7 +1,7 @@
 # Engineering Cockpit — Execução multiagente
 
-**Data:** 2026-11-17 · **Base:** `develop` `6cdab84` · **Estado:** proposta para aprovação do operador (nenhuma tarefa foi iniciada)
-**Documentos irmãos:** [ARCHITECTURE-AUDIT](ARCHITECTURE-AUDIT.md) · [TARGET-ARCHITECTURE](TARGET-ARCHITECTURE.md) · [MASTER-EXECUTION-PLAN](MASTER-EXECUTION-PLAN.md) · [TASK-BACKLOG](TASK-BACKLOG.md) · [DECISIONS](DECISIONS.md)
+**Data:** 2026-11-17 (revisão 2) · **Base:** `develop` `6cdab84` · **Estado:** direção aprovada para planejamento, com as condições de [DECISIONS §0](DECISIONS.md); nenhuma tarefa iniciada, nenhum agente de implementação executado
+**Documentos irmãos:** [ARCHITECTURE-AUDIT](ARCHITECTURE-AUDIT.md) · [TARGET-ARCHITECTURE](TARGET-ARCHITECTURE.md) · [MASTER-EXECUTION-PLAN](MASTER-EXECUTION-PLAN.md) · [TASK-BACKLOG](TASK-BACKLOG.md) · [DECISIONS](DECISIONS.md) · [FIRST-WAVE](FIRST-WAVE.md)
 
 Este documento define **como** o trabalho do plano mestre é executado por vários agentes ao mesmo tempo: papéis, modelos, worktrees, revisão, integração, orçamento de tokens e paralelismo. Ele trata do **processo de desenvolvimento do Cockpit**. O escalonador como *recurso do produto* está em [TARGET-ARCHITECTURE §8](TARGET-ARCHITECTURE.md) e na decisão DA-07.
 
@@ -31,7 +31,7 @@ Legenda de procedência usada em todos os documentos: **[V]** verificado no cód
 | Checks visuais em Chromium | `scripts/*visual-check.ts` [V] | G6 |
 | Regras do operador | hoje só na memória do agente [V: não há `CLAUDE.md`/`AGENTS.md`] | passam para o repositório em FND-01 |
 
-O que **falta** e este plano acrescenta: regras no repositório, branch de integração, trava de arquivos quentes, classes de orçamento medidas, regra de revisão de correções e a regra de capacidade.
+O que **falta** e este plano acrescenta: regras no repositório, branch de integração, propriedade de arquivos, gates por risco, classes de orçamento medidas, regra de revisão de correções e a regra de capacidade. Nenhum papel novo e nenhuma ferramenta nova além de um script de gate.
 
 ## 3. Papéis, modelos e effort
 
@@ -42,7 +42,7 @@ Modelos disponíveis confirmados nesta sessão: Fable, Opus, Sonnet, Haiku [V]. 
 | **Coordenador / Principal Architect** | Fable | high | decompõe, escreve briefs, mantém o backlog, decide integração a partir de evidências, escreve ADRs de fronteira | não implementa tarefas; não lê diffs grandes linha a linha (delega a revisão) |
 | **Arquiteto crítico / Segurança** | Opus | high | desenho de schema, concorrência, fronteiras host/VM, modelo de ameaça, decisões irreversíveis | não faz implementação de rotina |
 | **Builder** | Sonnet | medium (high se tocar `execution.ts`, `runtime-store.ts`, `msb-transport.ts`, `local-security.ts`) | implementa uma tarefa com testes | não muda contrato nem schema sem ADR aprovado |
-| **Integrador** | Sonnet | medium | rebase da branch da tarefa, merge na branch de integração, gate completo, regenera o manifesto | não resolve conflito semântico sozinho: devolve ao coordenador |
+| **Integrador** | Sonnet | medium | ensaio de merge em HEAD destacado, gate completo, regenera o manifesto, avança `integration/next` por fast-forward (§6.3) | não resolve conflito em código, textual ou semântico: devolve ao dono ou ao coordenador |
 | **Testador / QA** | Sonnet | medium | testes de regressão, matriz de cenários, check Chromium | não altera produção |
 | **Revisor independente** | Opus (critical) · Sonnet (standard) | high · medium | lê diff + brief, tenta refutar, devolve achados com `arquivo:linha` | não corrige o que revisa |
 | **Adversarial** | Opus | high | 3 hipóteses de ataque por rodada, PoC local e hermética | nenhum teste ativo contra o serviço da 8787, VMs reais ou providers |
@@ -76,8 +76,10 @@ Se não couber, o coordenador a divide em: **contrato** (ADR + tipos, Opus) → 
 **Modelo / effort:** sonnet / medium
 **Classe de orçamento:** M (teto 250k tokens; ver §11.1)
 **Contexto:** /clear antes de começar · /compact proibido antes do handoff
+**Risco:** R2 (ver §7.1)
+**Arquivos próprios:** src/foo.ts, tests/foo.test.ts   (só estes podem aparecer no diff)
 **Arquivos quentes travados:** src/server.ts
-**Base:** integration/next @ <sha>
+**Base:** int/ok-NNN (última marca verde de integration/next)
 **Worktree / branch:** /worktrees/ck-<ID> · task/<ID>-<slug>
 **Tentativas:** 2 pela mesma causa → parar e escalar (§12)
 **Aprovação humana:** não | sim: <qual decisão DH-*>
@@ -135,34 +137,67 @@ Arquivos que quase toda funcionalidade toca [V: interseção dos diffs das três
 Regras:
 
 - **Uma tarefa aberta por arquivo quente.** O backlog tem a coluna "trava"; o coordenador só libera uma tarefa se as travas dela estiverem livres.
-- **`docs/artifact.sha256` nunca é commitado em branch de tarefa** depois de FND-02; é regenerado só na integração. Hoje ele é o único conflito em todos os merges testados e aparece em 27 de 94 commits [V].
+- **`docs/artifact.sha256` nunca é commitado em branch de tarefa**; é regenerado só na integração (FND-03 dá ao gate um modo de tarefa em que o manifesto não reprova). Hoje ele é o único conflito em todos os merges testados e aparece em 27 de 94 commits [V].
 - A tarefa SEAM-01/SEAM-02 (registro de módulos no servidor e de telas no frontend) existe justamente para **tirar** `server.ts`, `index.ts`, `app.js` e `index.html` dessa lista: depois dela, uma funcionalidade nova é um arquivo novo.
 - `README.md` e `docs/master-plan.md` só são editados pelo Escriba em tarefas de fechamento de onda.
 
-### 6.3 Branch de integração (depende de DH-02)
-
-Hoje só o operador faz merge, e ele faz isso no Arch. Com várias tarefas por dia, isso transforma o operador em fila única. Proposta:
+### 6.3 Branch de integração (DH-02 aprovada com restrições)
 
 ```
-task/<ID>  ──revisada──▶  integration/next  ──lote homologado──▶  develop  ──release──▶  main
- (builder)                (Integrador, local,                    (operador,              (operador)
-                           --no-ff, gate G5)                      --ff-only)
+task/<ID>  ──revisada──▶  ensaio em HEAD destacado  ──gate verde──▶  integration/next  ──lote──▶  develop  ──▶  main
+ (builder)                (Integrador)                               (só fast-forward)            (operador)    (operador)
 ```
 
-- O Integrador (agente) pode fazer merge **somente** em `integration/next`, **somente** de branch com revisão aprovada e gate verde.
-- `develop` continua sendo movido só pelo operador, por fast-forward, depois da homologação do lote.
-- Nada disso envolve `push`.
-- Se o operador não aprovar DH-02, o processo funciona igual, mas a integração vira tarefa HUMANA e o paralelismo útil cai para ~2 tarefas.
+Regras, todas verificáveis por `git log`:
+
+1. Agentes integram **somente** em `integration/next`. Nunca em `develop` ou `main`. Nunca `push`. Nunca deploy.
+2. `integration/next` **só avança por fast-forward para um commit que já passou no gate**. O Integrador faz o merge `--no-ff` em HEAD destacado a partir da última marca verde, roda o gate ali, e só então avança a branch e cria a marca `int/ok-NNN`. A branch nunca fica vermelha e nunca recebe `reset`.
+3. Entra só branch com revisão aprovada no nível de risco da tarefa (§7.1) e G0 limpo.
+4. Toda tarefa nasce da última marca `int/ok-NNN`.
+5. Reversão: um ensaio que falha não deixa rastro na branch. Se um defeito aparecer depois, a correção é uma tarefa nova ou um `git revert` do merge, que passa pelo mesmo gate. Histórico integrado não é reescrito.
+6. Branch antiga (`feat/*`) entra do mesmo jeito, depois da revisão semântica dela, e só com o recurso desligado e teste de equivalência.
+7. `develop` é movido só pelo operador, por fast-forward, na decisão do lote ([MASTER §5](MASTER-EXECUTION-PLAN.md)).
+
+### 6.4 Propriedade de arquivos
+
+| Regra | Como se confere |
+| --- | --- |
+| Cada arquivo tem **um dono por vez**: a tarefa que o lista em "Arquivos próprios" no brief. Arquivo novo pertence a quem o cria | G0: `git diff --name-only int/ok-NNN...task/<ID>` ⊆ arquivos próprios |
+| Arquivo quente (§6.2) exige também a trava em `docs/tasks/LOCKS.md`, que só o coordenador escreve | a trava é conferida antes de abrir a tarefa |
+| `docs/artifact.sha256`: só o Integrador. `TASK-BACKLOG.md` §6, `LOCKS.md`, `METRICS.md`: só o coordenador. `README.md`, `docs/master-plan.md`: só o Escriba, no fechamento de onda | G0 |
+| `package.json`, `bun.lock`, `tsconfig.json`: ninguém, sem decisão do operador (dependência nova é decisão humana) | G0 |
+| Somente leitura para todo agente: `/workspace`; worktrees e branches de outras tarefas; branches antigas (`feat/*`, `hotfix/*`, `docs/*`); qualquer `data/`; comandos de manutenção do Git (`worktree prune`, `gc --prune`, `clean`) | regra em `CLAUDE.md`; o revisor confere o handoff |
+| Precisou de arquivo que não é seu: **parar**, registrar no handoff e pedir. O coordenador amplia a posse (se o arquivo estiver livre) ou abre tarefa. Não existe "ajuste rápido" em arquivo alheio | — |
+| O revisor não corrige o que revisa e não escreve na branch do autor | — |
+
+### 6.5 Coordenação e conflitos
+
+- **Canal único: arquivos.** Brief, handoff, `LOCKS.md`, backlog. Agentes não trocam mensagens entre si; o que um precisa do outro passa pelo coordenador, por escrito.
+- **Conflito textual no ensaio de merge:** o Integrador aborta (`git merge --abort`) e devolve. O dono da tarefa que chegou depois refaz a base sobre a última marca verde e resolve na própria branch. O Integrador não resolve conflito em código.
+- **Conflito semântico** (merge limpo, gate vermelho): nada avança. O coordenador atribui a correção à tarefa cujo merge quebrou; se a causa estiver em algo já integrado, vira tarefa nova (Opus no diagnóstico se envolver máquina de estados, schema ou segurança).
+- **Duas tarefas querem o mesmo arquivo quente:** sequência pela ordem do backlog ([TASK-BACKLOG §3](TASK-BACKLOG.md)); nunca paralelo.
+- **Divergência entre revisor e autor:** o coordenador decide com evidência; se não houver evidência que decida, vai para o operador.
+- **Independência conferida por comando, antes de liberar em paralelo:** `git merge-tree --write-tree --name-only task/A task/B`.
 
 ## 7. Revisão
 
-### 7.1 Por tier
+### 7.1 Por risco (ajuste 6)
 
-| Tier | Exemplos neste plano | Revisão | Gates |
-| --- | --- | --- | --- |
-| quick | docs, CSS, portar correção existente, texto de erro | autor relê o diff; coordenador confere o handoff | G0–G2 |
-| standard | módulo novo isolado, rota de leitura, tela nova | 1 revisor Sonnet em sessão separada | G0–G5 (+G6 se UI) |
-| critical | aprovações, `msb`, credenciais, schema, backup, processos, concorrência | desenho revisado por Opus **antes** do código; revisor Opus depois; rodada adversarial | G0–G8 |
+O risco é dado pelo **que o diff pode quebrar**, não pelo tamanho. Na dúvida, sobe um nível.
+
+| Risco | O diff toca | Desenho antes | Revisão depois | Gates | Tier da skill |
+| --- | --- | --- | --- | --- | --- |
+| **R0** | só documentos, sem nada executável | — | autor relê; coordenador confere o handoff | G0 | quick |
+| **R1** | testes, ferramentas e scripts que o serviço não carrega e que não rodam no host do operador; código novo ainda não ligado a nada | — | 1 revisor Sonnet em sessão separada | G0–G4 | standard |
+| **R2** | código de runtime atrás de flag desligada; rota de leitura; tela | nota de desenho no brief | 1 revisor Sonnet; Opus se tocar arquivo quente | G0–G6 + teste de equivalência com a flag desligada | standard |
+| **R3** | aprovações, `msb`, processos, credenciais, cobrança, schema, backup, local dos dados, máquina de estados, concorrência; **qualquer coisa que rode no host do operador** (roteiros do Arch, `scripts/cockpit`, systemd) | ADR ou desenho por Opus | revisor Opus + rodada adversarial + revisão delta das correções | G0–G9 | critical |
+
+Quem aprova o quê:
+
+- **Entrar em `integration/next`:** a revisão do nível, mais o gate. É decisão de agente (coordenador), dentro destas regras.
+- **Desenho R3 que muda regra de segurança, schema de forma não aditiva, local dos dados ou o que roda no host:** aprovação do operador **antes do código** (lista da §13).
+- **Entrar em `develop`:** sempre o operador, pelo nível do lote (L0–L3, [MASTER §5](MASTER-EXECUTION-PLAN.md)).
+- **Habilitar em produção:** sempre o operador, com G11 e, quando houver provider ou `msb`, G12.
 
 ### 7.2 Protocolo do revisor
 
@@ -177,7 +212,7 @@ Toda correção de achado BLOCKER ou HIGH recebe uma segunda leitura **só do di
 
 ### 7.4 Dívida de revisão herdada
 
-Antes de integrar qualquer branch antiga: revisão delta de A1–A16 (`feat/auth-profiles-p0`) — tarefa INT-01a; a segunda rodada do Autopilot não é revisada porque a branch não será integrada como está (DA-08).
+Antes de integrar qualquer branch antiga, uma **revisão semântica** dela (ajuste 4), todas na primeira onda: INT-01a (`feat/auth-profiles-p0`, incluindo A1–A16 e os comportamentos ativos com a flag desligada), INT-02a (`feat/vm-manager`) e ORCH-01a (`feat/autopilot-1`, que não será integrada: a revisão fixa a fronteira do que se aproveita). O escopo exato, por arquivo, está em [FIRST-WAVE §4](FIRST-WAVE.md).
 
 ## 8. Gates de qualidade
 
@@ -229,6 +264,18 @@ Retomada, por qualquer agente:
 
 Regra para o builder: **commit `wip:` a cada passo verde**, para que uma queda custe no máximo um passo. Operações com efeito externo não existem neste processo (sem push, sem serviço, sem VM), então retomar nunca duplica nada além de tokens.
 
+### 9.1 Preservação de contexto e histórico (ajuste 3)
+
+Invariantes do processo. Qualquer violação interrompe a tarefa.
+
+1. **Nada é apagado por agente:** branch, worktree, marca, evidência, handoff, relatório de revisão, dado. A limpeza é uma lista para o operador (HUM-05), com "contida em `develop`: sim" conferido por comando.
+2. **Histórico integrado não é reescrito:** sem `--amend`, `rebase` ou `reset` em commit que já está em `integration/next`.
+3. **Trabalho não commitado nunca é descartado em silêncio:** vira commit `wip:` e é reavaliado.
+4. **Os dados do operador são intocáveis:** nenhuma tarefa lê ou escreve o `data/` do checkout de instalação; testes geram os próprios bancos.
+5. **O estado do plano vive no repositório:** backlog, travas, métricas, decisões e o relatório de cada onda. O coordenador grava antes de qualquer `/clear`.
+6. **Decisão humana é registrada onde foi tomada:** [DECISIONS §0](DECISIONS.md) cita a data e a condição; atestado sem artefato é rotulado **A**.
+7. **No produto:** nenhuma mudança de schema ou de local dos dados sem backup verificado e restauração ensaiada (DATA-01, DATA-02, G9); migrações aditivas; a memória operacional (MEM-01) não depende da VM nem da conta.
+
 ## 10. Hermético × real
 
 | Rótulo | Significa | Pode sustentar |
@@ -245,7 +292,7 @@ O backlog indica, por tarefa, o rótulo máximo que ela **pode** alcançar no am
 
 ### 11.1 Classes de orçamento
 
-Calibração inicial com o que foi **medido nesta auditoria** [M] (subagentes Sonnet, leitura profunda de 2–4 mil linhas, relatório de ~1 600 palavras): 129k, 141k, 163k, 175k e 208k tokens, 2,2–2,6 min cada. São números de **leitura**; tarefas de escrita ainda não têm amostra.
+Calibração inicial com o que foi **medido na auditoria** [M] (sete subagentes Sonnet, leitura profunda de 2–4 mil linhas, relatório de ~1 600 palavras): 129k, 141k, 163k, 175k, 200k, 208k e 230k tokens (≈ 1,25 M no total), 2 a 3 min cada. São números de **leitura**; escrita, revisão Opus e integração ainda não têm amostra. Por isso todo orçamento do plano aparece como **estimativa (teto de classe)** em uma coluna e **medido** em outra, que começa vazia.
 
 | Classe | Teto de tokens [H] | Perfil | Se estourar |
 | --- | --- | --- | --- |
@@ -254,7 +301,7 @@ Calibração inicial com o que foi **medido nesta auditoria** [M] (subagentes So
 | **L** | 600k | mudança em arquivo quente com testes de recuperação; revisão critical | só com autorização do coordenador registrada no handoff |
 | **XL** | — | não existe: dividir | — |
 
-Os tetos são hipóteses. A tarefa FND-06 institui a medição; depois de 10 tarefas concluídas os tetos são recalculados pelo percentil 80 observado por classe e modelo.
+Os tetos são hipóteses. A medição é uma linha por tarefa em `docs/tasks/METRICS.md` (modelo criado em FND-01); no fechamento da primeira onda, e depois a cada 10 tarefas, os tetos são recalculados pelo percentil 80 observado por classe e modelo.
 
 ### 11.2 Como medir (sem inventar preço)
 
@@ -262,6 +309,7 @@ Os tetos são hipóteses. A tarefa FND-06 institui a medição; depois de 10 tar
 - **Sessões próprias:** `/cost` (ou `/status`) ao fim da tarefa, copiado para o handoff.
 - **Nos runs supervisionados pelo Cockpit:** `run_metrics` já grava tokens observados [V]; OBS-02 passa a guardar também `total_cost_usd` do Claude e a janela de contexto do Codex, hoje descartados [V].
 - Métrica de referência: **tokens por tarefa integrada e não revertida**, por classe e modelo. Custo em dinheiro só quando o provider o informa; assinatura e API ficam separados.
+- **Sem API paga (ajuste 5):** os agentes rodam na sessão do operador; nenhuma tarefa define ou usa variável de chave de API (conferido nesta VM: nenhuma no ambiente [V]); revisor de outro fornecedor (DH-09) fica desligado até decisão.
 - Limites de quota: não há número confiável. Registra-se **cada ocorrência** de limite (hora, modelo, quantas sessões ativas) no handoff; três ocorrências no mesmo dia reduzem o teto de paralelismo em 1 (§14).
 
 ### 11.3 Contexto mínimo
@@ -335,7 +383,7 @@ teto inicial = 2          # sobe para 3 depois de 5 tarefas integradas sem falha
 gate pesado (G3/G4/G5/G6): 1 por vez, sempre
 ```
 
-- **Reserva** de 1,2 GiB: sistema, sessão do coordenador e uma suíte em execução [H; recalcular com a medição da suíte em FND-06].
+- **Reserva** de 1,2 GiB: sistema, sessão do coordenador e uma suíte em execução [H; recalcular com a memória mínima livre que o gate de FND-03 passa a registrar].
 - **Reduzir antes de sobrecarregar:** se `MemAvailable < 25 %` ou `loadavg(1 min) > vCPU`, não abrir tarefa nova e adiar o próximo gate pesado; se `MemAvailable < 10 %`, o coordenador pede handoff à tarefa de menor prioridade (ela para num commit `wip:`).
 - **Aumentar devagar:** +1 vaga só depois de duas janelas de 10 min abaixo de 70 % dos limites (histerese simples; evita oscilar).
 - **Limite do provider:** cada erro de limite reduz o teto em 1 pelo resto do dia (§11.2).
@@ -343,15 +391,15 @@ gate pesado (G3/G4/G5/G6): 1 por vez, sempre
 - **Arquivos:** uma vaga livre não autoriza abrir tarefa cuja trava esteja ocupada (§6.2).
 - **Pausa e retomada seguras:** pausar = handoff + commit `wip:`; retomar = §9. Não há operação externa a duplicar.
 
-A sonda é um script somente leitura de `/proc` (ORCH-00, ~40 linhas, reaproveitando `sample()` de `src/autopilot-resources.ts` da branch `feat/autopilot-1` [V]). Ela **informa** o coordenador; não decide nem mata nada.
+A sonda, na primeira onda, é **um comando** somente leitura de `/proc` e `ps` ([FIRST-WAVE §7](FIRST-WAVE.md)), com quando amostrar e onde gravar. Ela **informa** o coordenador; não decide nem mata nada. O código reaproveitável (`sample()` de `src/autopilot-resources.ts`, branch `feat/autopilot-1` [V]) só entra no produto com OBS-01.
 
 ### 14.3 Alternativas
 
 | Opção | Custo | Atende | Veredito |
 | --- | --- | --- | --- |
 | A. Número fixo de agentes | zero | não reduz sob pressão, não respeita gate único | rejeitada (é o que o operador pediu para evitar) |
-| **B. Regra + sonda + fila única de gate** | ~40 linhas + este documento | todos os oito requisitos, de forma manual-assistida | **recomendada agora** |
-| C. Controlador de admissão dentro do Cockpit (vagas com histerese, visível no Mission Control) | ~300 linhas, parte já existe no Autopilot | automatiza B para runs supervisionados pelo Cockpit | onda 6 (ORCH-02) |
+| **B. Regra + amostra + fila única de gate** | um comando, a trava do gate e este documento | todos os oito requisitos, de forma manual-assistida | **adotada** |
+| C. Controlador de admissão dentro do Cockpit (vagas com histerese, visível no Mission Control) | ~300 linhas, parte já existe no Autopilot | automatiza B para runs supervisionados pelo Cockpit | só com consumidor real (ORCH-02) |
 | D. Escalonador completo no Cockpit (prioridade, caminho crítico, orçamentos, worktrees) | milhares de linhas; funde Cockpit e Forge | tudo | rejeitada: é política de orquestração, pertence ao Forge |
 | E. Mais VMs em vez de mais agentes por VM | uma VM por frente de trabalho, operadas pelo próprio Cockpit | escala real e isola recursos | adotar quando o VM Manager estiver homologado (é o uso para o qual o produto existe) |
 
