@@ -208,6 +208,22 @@ describe("CLI and the round trip (ADR-0010 s9)", () => {
     expect(dumpDatabase(join(source.runtimeDir, "runtime.sqlite"))).toEqual(dumpDatabase(join(from, "runtime.sqlite")));
   });
 
+  test("caso 30 (runbook, concluir): after SIGKILL at moved_aside, moving the staging to runtime-<mode> finishes the restore", async () => {
+    const original = snapshotDir(source.runtimeDir);
+    const other = buildData(join(root, "backup-src"));
+    const from = (await runCli(["backup", "--data-dir", other.dataDir, "--mode", "host", "--dest", dest])).json!.path as string;
+    const moved = await runInline(KILL_SELF, { BACKUP_MODULE, KILL_AT: "restore:moved_aside", WHAT: "restore", FROM: from, DATA_DIR: source.dataDir });
+    expect(moved.signal).toBe("SIGKILL");
+    const staging = readdirSync(source.dataDir).filter(name => name.startsWith(".restore-staging-"));
+    const pre = readdirSync(source.dataDir).filter(name => name.startsWith("runtime-host.pre-restore-"));
+    renameSync(join(source.dataDir, staging[0]!), source.runtimeDir);
+    expect(dumpDatabase(join(source.runtimeDir, "runtime.sqlite"))).toEqual(dumpDatabase(join(from, "runtime.sqlite")));
+    expect(snapshotDir(join(source.dataDir, pre[0]!))).toEqual(original);
+    const started = await runInline(`const { RuntimeStore } = require(process.env.STORE_MODULE); new RuntimeStore(process.env.DB_PATH).close(); console.log("started")`,
+      { STORE_MODULE, DB_PATH: join(source.runtimeDir, "runtime.sqlite") });
+    expect([started.code, started.out.trim()]).toEqual([0, "started"]);
+  });
+
   test("caso 31: SIGKILL during backup (at backup:copied:runtime.sqlite) -> only .partial-* in <dest>, source intact, verify refuses with backup_incomplete", async () => {
     const original = snapshotDir(source.runtimeDir);
     const killed = await runInline(KILL_SELF, { BACKUP_MODULE, KILL_AT: "backup:copied:runtime.sqlite", WHAT: "backup", DATA_DIR: source.dataDir, DEST: dest });
