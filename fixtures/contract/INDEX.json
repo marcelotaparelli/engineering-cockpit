@@ -1,0 +1,52 @@
+[
+  {
+    "file": "claude/auth-status.help.txt",
+    "bytes": 187,
+    "sha256": "7572b42aff755ae75faec5ececde50ad87e68400330c123e65f2d3aa7c779114"
+  },
+  {
+    "file": "claude/auth.help.txt",
+    "bytes": 330,
+    "sha256": "07245cbb719ae3b2d0fb0d4700338c41b7a5e7b3f21db70469e40b00f8f2abb0"
+  },
+  {
+    "file": "claude/help.txt",
+    "bytes": 22193,
+    "sha256": "fdf063caf4f467578a073f9b039a45e6962f42a401488638d2d7e6ab83733b9f"
+  },
+  {
+    "file": "claude/version.txt",
+    "bytes": 22,
+    "sha256": "701c61898f1828238a151d198ac68fccedf2b35a806abeaf5e724c6c393c5581"
+  },
+  {
+    "file": "codex/exec.help.txt",
+    "bytes": 4538,
+    "sha256": "b7bbe3ad07a91a11393c9a83d97873e0bca1d1766e4d7cd9013da2c374d34f51"
+  },
+  {
+    "file": "codex/help.txt",
+    "bytes": 5860,
+    "sha256": "b69c5454449539e250b4d7f636e612e7a6686d60d1a9d2d50c8b82628af00dde"
+  },
+  {
+    "file": "codex/login.help.txt",
+    "bytes": 1226,
+    "sha256": "06ef70370c92189627bf3d969c6b304506f5b161f8f751496a02668d2103771f"
+  },
+  {
+    "file": "codex/schema-experimental/codex_app_server_protocol.schemas.json",
+    "bytes": 957557,
+    "sha256": "d2d0612646b0739dd264067ef944442a5485e44529c793bebf3985e9a9df6cfc"
+  },
+  {
+    "file": "codex/schema-stable/codex_app_server_protocol.schemas.json",
+    "bytes": 775089,
+    "sha256": "96ad5012f080b182a7ecfe2a0179ef04a8f9be80ff5e680f28afb37d9b4cf995"
+  },
+  {
+    "file": "codex/version.txt",
+    "bytes": 18,
+    "sha256": "f3807264176de3c20897352ed66cf258503bb4d52bf8428b5e8a3ac21c22cdcb"
+  }
+]
