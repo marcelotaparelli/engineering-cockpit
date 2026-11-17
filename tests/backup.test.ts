@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { backup } from "../src/backup.ts";
+import { backup, restore, verifyBackup } from "../src/backup.ts";
 import { procDatabaseHolders } from "../src/runtime-store.ts";
 import {
   BACKUP_MODULE, buildData, codeOf, counts, dropRoot, holdOpen, leaveHotJournal, makeDest, makeRoot, sha256, snapshotDir, spawnReady, STORE_MODULE, thrown,
@@ -51,7 +51,7 @@ describe("backup (ADR-0010 s9)", () => {
     expect(Object.keys(runtime.tables)).toEqual([...Object.keys(runtime.tables)].sort());
   });
 
-  test("caso 6: without grants.sqlite and digest.key the backup works and the manifest lists only runtime.sqlite", () => {
+  test("caso 6 (A5): without grants.sqlite and digest.key backup AND restore work; the manifest lists only runtime.sqlite", () => {
     dropRoot(root);
     root = makeRoot();
     built = buildData(root, { grants: false, key: false });
@@ -59,6 +59,12 @@ describe("backup (ADR-0010 s9)", () => {
     const report = run();
     expect(report.files.map(file => file.name)).toEqual(["runtime.sqlite"]);
     expect(readdirSync(report.path).sort()).toEqual(["manifest.json", "runtime.sqlite"]);
+    const fresh = join(root, "restored");
+    mkdirSync(fresh, { mode: 0o700 });
+    const restored = restore({ from: report.path, dataDir: fresh, mode: "host" });
+    expect(restored.files.map(file => file.name)).toEqual(["runtime.sqlite"]);
+    expect(readdirSync(join(fresh, "runtime-host"))).toEqual(["runtime.sqlite"]);
+    expect(counts(join(fresh, "runtime-host", "runtime.sqlite"))).toEqual(counts(join(built.runtimeDir, "runtime.sqlite")));
   });
 
   test("caso 8: a live process holding runtime.sqlite -> service_running, nothing created in <dest>", async () => {
@@ -68,6 +74,14 @@ describe("backup (ADR-0010 s9)", () => {
       expect(readdirSync(dest)).toEqual([]);
     } finally { await holder.killAndReap(); }
     expect(codeOf(run)).toBe("no_error"); // the very same call works once the holder is gone
+  });
+
+  test("A3: a live process holding only grants.sqlite -> service_running in backup, nothing created in <dest>", async () => {
+    const holder = await holdOpen(join(built.runtimeDir, "grants.sqlite"));
+    try {
+      expect(codeOf(run)).toBe("service_running");
+      expect(readdirSync(dest)).toEqual([]);
+    } finally { await holder.killAndReap(); }
   });
 
   test("caso 10: a probe that cannot tell (null) -> ownership_not_verifiable, nothing created in <dest>", () => {
@@ -221,5 +235,13 @@ describe("backup (ADR-0010 s9)", () => {
     mkdirSync(join(dest, ".partial-cockpit-backup-host-20261117T130000Z"), { mode: 0o700 });
     expect(codeOf(() => backup({ dataDir: built.dataDir, mode: "host", dest }, { now: () => new Date("2026-11-17T13:00:00Z") }))).toBe("destination_exists");
     expect(statSync(report.path).mode & 0o777).toBe(0o700);
+  });
+
+  test("A8: a failure after the rename (flush or hook) still returns the report, marked durability_unconfirmed; the backup verifies", () => {
+    const report = backup({ dataDir: built.dataDir, mode: "host", dest }, { hook: step => { if (step === "backup:renamed") throw new Error("flush failed"); } });
+    expect(report.durability_unconfirmed).toBe(true);
+    expect(report.partial_left).toBeNull();
+    expect(readdirSync(dest)).toEqual([report.path.slice(dest.length + 1)]);
+    expect(codeOf(() => verifyBackup(report.path))).toBe("no_error");
   });
 });

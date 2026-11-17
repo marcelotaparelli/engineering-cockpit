@@ -34,7 +34,7 @@ Também verificado pelo teste: conteúdo de todas as linhas igual entre original
 
 ## Outros ensaios com subprocesso real (nos testes, não repetidos aqui)
 - Processo filho segurando `runtime.sqlite`: `backup` e `restore` recusados com `service_running` (casos 8 e 11).
-- `SIGKILL` real durante `restore` (em `restore:staged` e em `restore:moved_aside`) e durante `backup`: estados em disco conforme o ADR §6.4, nenhum byte original perdido; os `mv` do runbook foram executados no teste 30 (casos 30 e 31).
+- `SIGKILL` real durante `restore` (em `restore:staged` e em `restore:moved_aside`) e durante `backup`: estados em disco conforme o ADR §6.4, nenhum byte original perdido (casos 30 e 31). Os passos de recuperação do runbook foram executados nesses testes como **`mv -T` reais** (`Bun.spawn(["mv", "-T", ...])`, filho recolhido): sair do `restore_leftover` movendo o staging, voltar ao estado anterior, e concluir a restauração; o teste também mostra que `mv -T` do staging sobre um `runtime-<modo>` já existente e não vazio **falha** (código diferente de 0) sem mover nada.
 - Journal quente deixado por escritor morto com `SIGKILL`: `source_hot_journal`, banco e journal com SHA-256 iguais antes e depois (caso 21).
 
 ## Limites [M]/[I]

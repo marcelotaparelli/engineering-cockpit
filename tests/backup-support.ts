@@ -199,3 +199,9 @@ export function thrown(fn: () => unknown): Error & { code?: string; partial_left
   try { fn(); } catch (error) { if (error instanceof Error) return error; throw error; }
   throw new Error("expected the call to throw");
 }
+
+/** `mv -T <from> <to>` exactly as the runbook says; returns the exit code (the child is reaped). */
+export async function mvT(from: string, to: string): Promise<number> {
+  const proc = Bun.spawn(["mv", "-T", from, to], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  return await proc.exited;
+}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { backup, restore } from "../src/backup.ts";
 import { GrantStore } from "../src/grant-store.ts";
@@ -83,6 +83,50 @@ describe("restore (ADR-0010 s9)", () => {
     // and the fence is gone with the restore: a start now succeeds
     const store = new RuntimeStore(join(target.runtimeDir, "runtime.sqlite"));
     store.close();
+  });
+
+  test("A3: a live process holding only grants.sqlite of the current directory -> service_running, <dataDir> untouched", async () => {
+    const holder = await holdOpen(join(target.runtimeDir, "grants.sqlite"));
+    try {
+      expect(codeOf(() => go())).toBe("service_running");
+      expect(snapshotDir(target.runtimeDir)).toEqual(targetBefore);
+      expect(dataEntries()).toEqual(["runtime-host"]);
+    } finally { await holder.killAndReap(); }
+  });
+
+  test("A6: the probe repeated right before the swap — [] first, then a holder -> service_running, nothing moved", () => {
+    let staged = false;
+    const error = thrown(() => go({ hook: (step: string) => { if (step === "restore:staged") staged = true; }, holders: () => (staged ? [1] : []) }));
+    expect(error.code).toBe("service_running");
+    expect(snapshotDir(target.runtimeDir)).toEqual(targetBefore);
+    expect(dataEntries()).toEqual(["runtime-host", error.staging_left!.slice(target.dataDir.length + 1)].sort());
+    expect(error.pre_restore).toBeNull();
+  });
+
+  test("A6: the staging verified again before the swap — tampered by the hook at restore:staged -> manifest_mismatch, nothing moved", () => {
+    const error = thrown(() => go({
+      hook: (step: string) => {
+        if (step !== "restore:staged") return;
+        const staging = readdirSync(target.dataDir).find(name => name.startsWith(".restore-staging-"))!;
+        const file = join(target.dataDir, staging, "runtime.sqlite");
+        const bytes = readFileSync(file);
+        bytes[Math.floor(bytes.length / 2)] = bytes[Math.floor(bytes.length / 2)]! ^ 0xff;
+        writeFileSync(file, bytes);
+      },
+    }));
+    expect(error.code).toBe("manifest_mismatch");
+    expect(snapshotDir(target.runtimeDir)).toEqual(targetBefore);
+    expect(error.pre_restore).toBeNull();
+    expect(dataEntries().filter(name => name.includes("pre-restore"))).toEqual([]);
+    expect(error.staging_left).not.toBeNull();
+  });
+
+  test("A8: a failure after the swap (flush or hook) still returns the report, marked durability_unconfirmed; the data are restored", () => {
+    const report = go({ hook: (step: string) => { if (step === "restore:swapped") throw new Error("flush failed"); } });
+    expect(report.durability_unconfirmed).toBe(true);
+    expect(report.staging_left).toBeNull();
+    expect(dumpDatabase(join(target.runtimeDir, "runtime.sqlite"))).toEqual(dumpDatabase(join(from, "runtime.sqlite")));
+    expect(snapshotDir(report.pre_restore!)).toEqual(targetBefore);
   });
 
   test("caso 28: a failure at restore:staged -> runtime-<mode>/ intact, staging reported, the next restore -> restore_leftover", () => {

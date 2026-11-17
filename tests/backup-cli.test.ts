@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { backup } from "../src/backup.ts";
 import {
-  buildData, counts, dropRoot, dumpDatabase, integrity, makeDest, makeRoot, REPO, runCli, runInline, snapshotDir, STORE_MODULE, type Built, type Ran,
+  buildData, counts, dropRoot, dumpDatabase, integrity, makeDest, makeRoot, mvT, REPO, runCli, runInline, snapshotDir, STORE_MODULE, type Built, type Ran,
 } from "./backup-support.ts";
 
 /** ADR-0010 s9: the CLI as a real subprocess — cases 1, 5, 26, 27, 30, 31 — and the round trip (ensaio). */
@@ -91,7 +91,8 @@ describe("CLI and the round trip (ADR-0010 s9)", () => {
       const tables = (name: string, dir: string) => ({ name, counts: counts(join(dir, name)), integrity_check: integrity(join(dir, name)) });
       writeFileSync(out, JSON.stringify({
         steps: log,
-        source: [tables("runtime.sqlite", restoredDir), tables("grants.sqlite", restoredDir)],
+        source_counts_before_backup: originalCounts,
+        restored: [tables("runtime.sqlite", restoredDir), tables("grants.sqlite", restoredDir)],
         original_after_way_back: [tables("runtime.sqlite", source.runtimeDir), tables("grants.sqlite", source.runtimeDir)],
         changed_kept_aside: tables("runtime.sqlite", aside),
         integrity_before_on_original: integrityBefore,
@@ -179,7 +180,7 @@ describe("CLI and the round trip (ADR-0010 s9)", () => {
     const again = await runCli(["restore", "--from", from, "--data-dir", source.dataDir, "--mode", "host"]);
     expect([again.code, oneJsonLine(again).code]).toEqual([1, "restore_leftover"]);
     // runbook, row 1: put the leftover out of the way, then restore works
-    renameSync(join(source.dataDir, stagingA[0]!), join(source.dataDir, `leftover-${stagingA[0]!.slice(1)}`));
+    expect(await mvT(join(source.dataDir, stagingA[0]!), join(source.dataDir, `leftover-${stagingA[0]!.slice(1)}`))).toBe(0);
     expect(snapshotDir(source.runtimeDir)).toEqual(original);
 
     // after `moved_aside`, before the second rename: no runtime-<mode>; the data are in .pre-restore and in the staging
@@ -199,9 +200,9 @@ describe("CLI and the round trip (ADR-0010 s9)", () => {
     expect([empty.code, empty.out.trim()]).toEqual([0, "started"]);
     expect(snapshotDir(join(source.dataDir, pre[0]!))).toEqual(original);
     // runbook, row 2 (go back): move the empty runtime aside, put the previous one back, move the staging out of the way
-    renameSync(source.runtimeDir, join(source.dataDir, "runtime-host.empty"));
-    renameSync(join(source.dataDir, pre[0]!), source.runtimeDir);
-    renameSync(join(source.dataDir, stagingB[0]!), join(source.dataDir, `leftover-second-${stagingB[0]!.slice(1)}`));
+    expect(await mvT(source.runtimeDir, join(source.dataDir, "runtime-host.empty"))).toBe(0);
+    expect(await mvT(join(source.dataDir, pre[0]!), source.runtimeDir)).toBe(0);
+    expect(await mvT(join(source.dataDir, stagingB[0]!), join(source.dataDir, `leftover-second-${stagingB[0]!.slice(1)}`))).toBe(0);
     expect(snapshotDir(source.runtimeDir)).toEqual(original);
     const redo = await runCli(["restore", "--from", from, "--data-dir", source.dataDir, "--mode", "host"]);
     expect([redo.code, oneJsonLine(redo).event]).toEqual([0, "restore.done"]);
@@ -216,7 +217,14 @@ describe("CLI and the round trip (ADR-0010 s9)", () => {
     expect(moved.signal).toBe("SIGKILL");
     const staging = readdirSync(source.dataDir).filter(name => name.startsWith(".restore-staging-"));
     const pre = readdirSync(source.dataDir).filter(name => name.startsWith("runtime-host.pre-restore-"));
-    renameSync(join(source.dataDir, staging[0]!), source.runtimeDir);
+    // a Cockpit started meanwhile and made an empty runtime: `mv -T` onto it must FAIL (without -T it would nest the staging inside)
+    const started0 = await runInline(`const { RuntimeStore } = require(process.env.STORE_MODULE); new RuntimeStore(process.env.DB_PATH).close(); console.log("started")`,
+      { STORE_MODULE, DB_PATH: join(source.runtimeDir, "runtime.sqlite") });
+    expect(started0.out.trim()).toBe("started");
+    expect(await mvT(join(source.dataDir, staging[0]!), source.runtimeDir)).not.toBe(0);
+    expect(existsSync(join(source.dataDir, staging[0]!, "runtime.sqlite"))).toBe(true);
+    expect(await mvT(source.runtimeDir, join(source.dataDir, "runtime-host.vazio"))).toBe(0);
+    expect(await mvT(join(source.dataDir, staging[0]!), source.runtimeDir)).toBe(0);
     expect(dumpDatabase(join(source.runtimeDir, "runtime.sqlite"))).toEqual(dumpDatabase(join(from, "runtime.sqlite")));
     expect(snapshotDir(join(source.dataDir, pre[0]!))).toEqual(original);
     const started = await runInline(`const { RuntimeStore } = require(process.env.STORE_MODULE); new RuntimeStore(process.env.DB_PATH).close(); console.log("started")`,
