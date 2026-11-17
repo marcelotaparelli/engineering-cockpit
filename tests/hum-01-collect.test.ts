@@ -47,7 +47,7 @@ async function archFixture(name: string) {
   await shims(bin, log, {
     systemctl: fake(`printf '%s\\n' "systemctl $*" >> '${log}'\n[ "$1 $2" = "--user show" ] || { echo VIOLATION >> '${log}'; exit 99; }\nprintf 'WorkingDirectory=/srv/shared/cockpit\\nActiveState=inactive\\nLoadState=loaded\\nExecStart={ path=/x/bun ; argv[]=/x/bun src/index.ts }\\nEnvironmentFiles=/home/u/.config/cockpit/env (ignore_errors=no)\\n'`),
     msb: fake(`printf '%s\\n' "msb $*" >> '${log}'\ncase "$*" in "--version") echo 'msb 0.3.0';; "--help") echo 'usage: msb [command]';; "list --format json") printf '[\\n  {\\n    "name": "codex-demo",\\n    "status": "running",\\n    "env": "TOKEN=SENTINEL-ENVVALUE"\\n  }\\n]\\n';; *) echo VIOLATION >> '${log}'; exit 99;; esac`),
-    "systemd-cgls": fake(`printf '%s\\n' "systemd-cgls $*" >> '${log}'\nfor i in $(seq 1 60); do echo "line $i"; done`),
+    "systemd-cgls": fake(`printf '%s\\n' "systemd-cgls $*" >> '${log}'\ni=1; while [ $i -le 60 ]; do echo "line $i"; i=$((i+1)); done`),
     ps: fake(`printf '%s\\n' "ps $*" >> '${log}'\nprintf '123 4096 77 msb\\n999 1 1 bash\\n'`),
   });
   await mkdir(join(home, ".codex"), { recursive: true }); await mkdir(join(home, "sandboxes", "agent"), { recursive: true });
@@ -180,7 +180,7 @@ describe("stand-in Arch host", () => {
     expect(all).toContain("codex-demo");
     expect(await readFile(join(out, "step5-launchers.txt"), "utf8")).toMatch(/OPENAI_API_KEY=<masked>/);
     expect(await readFile(join(out, "step5-launchers.txt"), "utf8")).toMatch(/-e BAR=<masked>/);
-    expect(await readFile(join(out, "step6-credentials-stat.txt"), "utf8")).toMatch(/regular file 600 .*/auth\.json/);
+    expect(await readFile(join(out, "step6-credentials-stat.txt"), "utf8")).toMatch(/regular file 600 .*\/auth\.json/);
     expect(await readFile(join(out, "step7-cgls.txt"), "utf8").then(t => t.trim().split("\n").length)).toBe(40);
     expect(await readFile(join(out, "step8-vmm.txt"), "utf8")).toContain("123 4096 77 msb");
     expect(await readFile(join(out, "step8-vmm.txt"), "utf8")).not.toContain("bash");
@@ -189,7 +189,7 @@ describe("stand-in Arch host", () => {
     expect(calls.filter(c => c.startsWith("systemctl")).every(c => c.startsWith("systemctl --user show "))).toBe(true);
     expect(calls.filter(c => c.startsWith("msb")).sort()).toEqual(["msb --help", "msb --version", "msb list --format json"]);
     // no tool except stat/find is ever handed a credential path
-    expect(calls.filter(c => /auth\.json|\.credentials|oauth-token/.test(c) && !/^(stat|find)\b/.test(c))).toEqual([]);
+    expect(calls.map(c => c.replace(/^timeout \d+ /, "")).filter(c => /\/(auth\.json|\.credentials\.json|oauth-token)(\s|$)/.test(c) && !/^stat\b/.test(c))).toEqual([]);
     expect(calls.some(c => c.startsWith("bun"))).toBe(false);
   });
   test("a VM name list without any recognisable field, or no running VM, leaves steps 4/8 NOT_VERIFIED", async () => {
