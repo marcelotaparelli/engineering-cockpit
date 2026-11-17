@@ -25,7 +25,7 @@
 - Suíte completa (uma vez, sob `flock`): resultado na seção seguinte.
 
 ## Suíte completa
-_preenchida após a execução._
+`flock /worktrees/.ck-gate.lock bun --no-env-file test` no commit `e364e86` (o mesmo código e documento do commit final; só este handoff mudou depois): **575 pass, 0 fail**, 54 arquivos, 158 s, exit 0. Log: scratchpad `ops01-r3/full-suite.log`.
 
 ## O que a auditoria deixa de responder
 Saúde pelo `doctor` e aceite real da F1 (ato separado do operador); nomes de variável, de flag, origens de volume e nomes de arquivo dos launchers (H5 parcial: só contagens de `.local/share`, `.local/state`, `.config`); nomes de VM e de subcomando do `msb`; contagens se `msb list` for JSON; caminho das credenciais em `~/sandboxes/agent`; nomes das outras chaves do `cockpit.env`; unidades do `systemd-cgls`; pid e tempo de vida dos VMM.
@@ -45,6 +45,6 @@ Revisão delta (Opus/high) do coletor `88524f9`, com as sondas das rodadas 1 e 2
 Sem `timeout` (não está na lista do brief): um `msb` travado trava o coletor; documentado. O coordenador pode querer reavaliar.
 
 ## Medidas
-- `MemAvailable` no início: 2886 MiB · no fim: _ MiB_.
+- `MemAvailable` no início: 2886 MiB · no fim: 2985 MiB.
 - Tokens medidos: não medido.
-- Duração aproximada: _ min_.
+- Duração aproximada: 25 min.
