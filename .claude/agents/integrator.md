@@ -28,5 +28,5 @@ Regras gerais de todos os agentes estão em `CLAUDE.md`. Sequência e regras em 
 ## Entrega
 - Marca `int/ok-NNN+1` e `integration/next` avançado por fast-forward, só se o gate passou.
 - Relato do ensaio: commit testado, resultado do gate e do G0, conflitos, se houve.
-- Handoff em `docs/tasks/<ID>.handoff.md`, em português.
+- Registro da integração no relatório da onda (`docs/tasks/wave-N/REPORT.md`), em português.
 - Reversão, se um defeito aparecer depois: `git revert` do merge ou tarefa nova, pelo mesmo gate.

@@ -27,7 +27,7 @@ Regras gerais de todos os agentes estão em `CLAUDE.md`.
 - Não faz `push`, merge nem deploy.
 
 ## Entrega
-- Relatório de revisão em `docs/reviews/<nome>.md` (estrutura: veredito em três linhas, tabela por arquivo, achados, o que não foi lido), em português.
+- Revisão de uma branch de tarefa: relatório na resposta final ao coordenador, que o arquiva no relatório da onda. Revisão semântica de uma branch antiga (tarefa própria, com brief): `docs/reviews/<nome>.md`, com veredito em três linhas, tabela por arquivo, achados e o que não foi lido.
 - Para cada achado: severidade, `arquivo:linha`, cenário e como foi verificado [V], [I] ou [H].
 - Veredito: aprovado, aprovado com ressalvas ou reprovado.
 - Divergência com o autor: vai ao coordenador com evidência; sem evidência que decida, vai ao operador.
