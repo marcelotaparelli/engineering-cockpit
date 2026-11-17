@@ -1,5 +1,10 @@
 [
   {
+    "file": "INVOCATIONS.txt",
+    "bytes": 687,
+    "sha256": "08f3305abb41791c6c1520d9b1acf281ef19f634c09d20d1944b186a860595b6"
+  },
+  {
     "file": "claude/auth-status.help.txt",
     "bytes": 187,
     "sha256": "7572b42aff755ae75faec5ececde50ad87e68400330c123e65f2d3aa7c779114"

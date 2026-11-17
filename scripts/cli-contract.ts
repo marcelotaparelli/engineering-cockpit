@@ -3,7 +3,7 @@
 // Every call goes through run(): empty env, fresh empty HOME/XDG_*, minimal PATH, stdin closed, 20 s limit.
 // Closed list of invocations (see INVOCATIONS below): `--version`, `--help` (also of subcommands) and local schema generation.
 // Never: `claude -p`, interactive `claude`, `codex exec`, login/logout/mcp, or anything that opens a session or talks.
-import { copyFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
@@ -19,9 +19,6 @@ const KEEP = [
 ];
 const TIMEOUT_MS = 20_000;
 const FORBIDDEN_ENV = /API_KEY|TOKEN|AUTH/i;
-// Only these argument shapes are ever allowed; anything else throws before spawning.
-const ALLOWED_ARGS = [/^--version$/, /^--help$/, /^(?:[a-z][a-z0-9-]*)(?: [a-z][a-z0-9-]*)* --help$/, /^app-server generate-(?:json-schema|ts) --out \S+(?: --experimental)?$/];
-const DENIED_WORDS = /(^| )(login|logout|mcp|exec|-p|--print|resume|review|apply|cloud|app-server (?:--listen|proxy)|setup-token|install|update|doctor|auth)( |$)/;
 
 export interface Invocation { cli: Cli; args: string; file: string; kind: "version" | "help" | "schema" }
 // Stage lists are extended only after reading the previous stage's help output.
@@ -41,17 +38,18 @@ export const INVOCATIONS: Invocation[] = [
   { cli: "codex", args: "app-server generate-json-schema --out {OUT} --experimental", file: "codex/schema-experimental", kind: "schema" },
 ];
 
-function assertAllowed(args: string): void {
-  if (!ALLOWED_ARGS.some(r => r.test(args))) throw new Error(`invocation not on the closed list: ${args}`);
-  const head = args.replace(/ --help$/, "");
-  // `<sub> --help` only prints usage, so the denied words (login, exec, ...) are allowed there; they are refused for anything else.
-  if (!args.endsWith("--help") && args !== "--version" && DENIED_WORDS.test(head) && !args.startsWith("app-server generate-")) throw new Error(`denied subcommand: ${args}`);
+/** The only argv that can ever run: exactly an INVOCATIONS entry, with {OUT} replaced by a path inside the stage. */
+function resolveArgs(inv: Invocation, stage: string): string {
+  if (!INVOCATIONS.includes(inv)) throw new Error(`invocation not on the closed list: ${inv.args}`);
+  if (inv.kind !== "schema") return inv.args;
+  const target = join(stage, inv.file);
+  if (!target.startsWith(stage + "/")) throw new Error(`--out outside the stage: ${target}`);
+  return inv.args.replace("{OUT}", target);
 }
 
 export interface Result { cli: Cli; args: string; exit: number | null; timedOut: boolean; stdout: string; stderr: string }
 
-async function run(cli: Cli, args: string, home: string): Promise<Result> {
-  assertAllowed(args);
+async function run(bin: string, cli: Cli, args: string, home: string): Promise<Result> {
   const env: Record<string, string> = {
     PATH: "/root/.npm-global/bin:/usr/local/bin:/usr/bin:/bin", HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"),
     XDG_CACHE_HOME: join(home, ".cache"), XDG_STATE_HOME: join(home, ".local/state"), XDG_RUNTIME_DIR: join(home, "run"), TMPDIR: join(home, "tmp"),
@@ -60,7 +58,7 @@ async function run(cli: Cli, args: string, home: string): Promise<Result> {
   for (const k of Object.keys(env)) if (FORBIDDEN_ENV.test(k)) throw new Error(`forbidden variable name in child env: ${k}`);
   for (const d of [".config", ".local/share", ".cache", ".local/state", "run", "tmp", ".codex", ".claude"]) mkdirSync(join(home, d), { recursive: true });
   const argv = args.split(" ");
-  const proc = Bun.spawn(["env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), BIN[cli], ...argv], { cwd: home, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(["env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), bin, ...argv], { cwd: home, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; proc.kill("SIGKILL"); }, TIMEOUT_MS);
   const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
@@ -72,33 +70,36 @@ function walk(dir: string): string[] {
   return readdirSync(dir).flatMap(n => { const p = join(dir, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
 }
 
-async function main(): Promise<void> {
+/** Runs every invocation in a temp stage; on ANY failure returns false and never touches `out`. Otherwise swaps `out` for a fresh directory. */
+export async function generate(bins: Record<Cli, string>, out: string): Promise<boolean> {
   const log: string[] = [];
   const stage = mkdtempSync(join(tmpdir(), "cli-contract-stage-"));
-  for (const inv of INVOCATIONS) {
-    const home = mkdtempSync(join(tmpdir(), "cli-contract-home-"));   // fresh, empty, per call
-    try {
-      const target = inv.kind === "schema" ? join(stage, inv.file) : null;
-      let args = inv.args;
-      if (target) { rmSync(target, { recursive: true, force: true }); mkdirSync(target, { recursive: true }); args = args.replace("{OUT}", target); }
-      const r = await run(inv.cli, args, home);
-      const line = `${inv.cli} ${inv.args.replace(stage, "<stage>")} -> exit=${r.exit} timedOut=${r.timedOut}`;
-      log.push(line); console.log(line);
-      if (r.timedOut) { console.error("STOP: timeout"); process.exitCode = 2; break; }
-      if (inv.kind !== "schema") {
-        mkdirSync(join(stage, inv.file, ".."), { recursive: true });
-        writeFileSync(join(stage, inv.file), r.stdout + (r.stderr ? `\n--- stderr ---\n${r.stderr}` : ""));
-      }
-      if (r.exit !== 0) { console.error(`STOP: non-zero exit for ${inv.cli} ${inv.args}; recorded, not worked around`); process.exitCode = 3; break; }
-    } finally { rmSync(home, { recursive: true, force: true }); }
-  }
+  const next = `${out}.new`;
   try {
-    rmSync(OUT, { recursive: true, force: true }); mkdirSync(OUT, { recursive: true });
-    for (const f of KEEP) { mkdirSync(join(OUT, f, ".."), { recursive: true }); copyFileSync(join(stage, f), join(OUT, f)); }
-  } finally { rmSync(stage, { recursive: true, force: true }); }
-  const files = walk(OUT).sort();
-  const index = files.map(p => ({ file: relative(OUT, p), bytes: statSync(p).size, sha256: createHash("sha256").update(readFileSync(p)).digest("hex") }));
-  writeFileSync(join(OUT, "INDEX.json"), JSON.stringify(index, null, 2) + "\n");
-  writeFileSync(join(OUT, "INVOCATIONS.txt"), log.join("\n") + "\n");
+    for (const inv of INVOCATIONS) {
+      const home = mkdtempSync(join(tmpdir(), "cli-contract-home-"));   // fresh, empty, per call
+      try {
+        if (inv.kind === "schema") mkdirSync(join(stage, inv.file), { recursive: true });
+        const r = await run(bins[inv.cli], inv.cli, resolveArgs(inv, stage), home);
+        const line = `${inv.cli} ${inv.args} -> exit=${r.exit} timedOut=${r.timedOut}`;
+        log.push(line); console.log(line);
+        if (r.timedOut || r.exit !== 0) { console.error(`STOP: ${line}; recorded, not worked around, ${out} untouched`); return false; }
+        if (inv.kind !== "schema") {
+          mkdirSync(join(stage, inv.file, ".."), { recursive: true });
+          writeFileSync(join(stage, inv.file), r.stdout + (r.stderr ? `\n--- stderr ---\n${r.stderr}` : ""));
+        }
+      } finally { rmSync(home, { recursive: true, force: true }); }
+    }
+    const missing = KEEP.filter(f => !existsSync(join(stage, f)));
+    if (missing.length) { console.error(`STOP: missing in stage: ${missing.join(", ")}; ${out} untouched`); return false; }
+    rmSync(next, { recursive: true, force: true }); mkdirSync(next, { recursive: true });
+    for (const f of KEEP) { mkdirSync(join(next, f, ".."), { recursive: true }); copyFileSync(join(stage, f), join(next, f)); }
+    writeFileSync(join(next, "INVOCATIONS.txt"), log.join("\n") + "\n");   // before the index, so the index lists it
+    const index = walk(next).sort().map(p => ({ file: relative(next, p), bytes: statSync(p).size, sha256: createHash("sha256").update(readFileSync(p)).digest("hex") }));
+    writeFileSync(join(next, "INDEX.json"), JSON.stringify(index, null, 2) + "\n");   // INDEX.json does not list itself
+    rmSync(out, { recursive: true, force: true }); renameSync(next, out);
+    return true;
+  } finally { rmSync(stage, { recursive: true, force: true }); rmSync(next, { recursive: true, force: true }); }
 }
-if (import.meta.main) await main();
+
+if (import.meta.main && !(await generate(BIN, OUT))) process.exit(2);

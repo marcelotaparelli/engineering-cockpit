@@ -24,3 +24,8 @@ Nenhum. Fixtures reduzidas a pedido do coordenador; branch refeita em um único 
 ## Próxima ação
 Revisão; decidir sobre Codex 0.169.0 e `--permission-mode default` no Claude 2.1.326.
 MemAvailable início 3060 MiB, fim 3083 MiB. Duração ~25 min.
+
+## Delta da revisão independente
+- Falha ou timeout não toca mais `fixtures/contract/`: `generate()` só troca o diretório (copia para `fixtures/contract.new` e renomeia) depois de todas as invocações OK e de todos os `KEEP` existirem no stage. Prova: sonda fora do repo (binário falso que sai com 1 em `--help`, chamando `generate()` apontada para o `fixtures/contract` real): retornou false, `git status` sem alteração além das minhas mudanças, 12 arquivos, nenhum `.new` restante.
+- Lista fechada por igualdade exata com `INVOCATIONS` (`{OUT}` só dentro do stage); regex e `DENIED_WORDS` removidos.
+- Doc: `--permission-prompt-tool` não é opção própria; `permissionMode` ausente é aceito; `initialized` citada. `INDEX.json` lista `INVOCATIONS.txt` e fica de fora de si mesmo.
