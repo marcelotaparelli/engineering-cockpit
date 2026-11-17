@@ -136,7 +136,7 @@ Padrões de todas: base `int/ok-000` (ponta verde de `integration/next`), branch
 ### DATA-01b — Implementação de backup e restauração
 - **Slug / arquivos:** `backup` · `src/backup.ts`, `scripts/backup.ts`, `tests/backup*.test.ts` (novos), `docs/runbook.md` (seção nova), `docs/evidence/backup-ensaio-<data>.md`.
 - **Não toca:** `scripts/cockpit` (o atalho `./scripts/cockpit backup` entra no lote seguinte), `src/runtime-store.ts`, `src/index.ts`. Invocação nesta onda: `bun --no-env-file scripts/backup.ts`.
-- **Aceite:** ida e volta em processo real com contagens e `PRAGMA integrity_check` iguais; backup durante escrita concorrente; arquivo corrompido ou manifesto adulterado recusado; restauração com o serviço vivo recusada; destino dentro de árvore Git recusado; nenhum dado do operador usado nos testes.
+- **Aceite** (ajustado pelo coordenador em 2026-11-17, decisão C1 do [relatório da onda](../tasks/wave-1/REPORT.md); os casos são os 35 do ADR-0010 §9, com 7 e 9 adiados): ida e volta em processo real com contagens e `PRAGMA integrity_check` iguais; ~~backup durante escrita concorrente~~ backup com processo segurando o banco é **recusado** (só modo frio nesta onda: a cópia com o serviço vivo faz commits do serviço falharem, medido); arquivo corrompido ou manifesto adulterado recusado; restauração com o serviço vivo recusada; destino dentro de árvore Git recusado; nenhum dado do operador usado nos testes.
 - **Revisão (Opus / high):** três hipóteses de perda de dados tentadas com teste; revisão delta das correções.
 - **Evidência máxima aqui:** T. Uso real fica para o lote seguinte, por ato do operador.
 

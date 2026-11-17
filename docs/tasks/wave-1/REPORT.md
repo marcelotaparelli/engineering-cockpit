@@ -14,11 +14,11 @@ Atualizado pelo coordenador a cada entrega verificável. Só entra aqui o que fo
 | OPS-01 | Sonnet / medium | em execução (leva 1) | — | — | revisão Opus / high |
 | FND-04 | Sonnet / low | em execução (leva 1) | — | — | revisão Sonnet / medium |
 | INT-01a | Opus / high | **aceita; integrada (`int/ok-001`)** | `c4e592e`: `docs/reviews/auth-profiles-p0.md` (120 linhas), 13 achados (2 altos, 4 médios, 5 baixos, 2 informativos). Suíte da branch 618/618 e typecheck limpos, rodados pelo revisor em worktree destacado. Coordenador conferiu no código F1, F2 e F4: procedem [V] | — | correções exigidas viram tarefas da onda seguinte (a branch tem dono; não foi tocada) |
-| DATA-01a | Opus / high | **entregue; aceita com decisões; delta pedido** | `373c340`: ADR-0010 (299 linhas), 35 casos de teste numerados, medições em bancos temporários. Lido inteiro pelo coordenador; cerca conferida no código (`src/runtime-store.ts:285-292` exclui o próprio pid) | — | delta do autor (só modo frio) → integração; libera DATA-01b quando FND-03 integrar |
-| SEC-01a | Opus / high | **entregue; em correção (delta)** | `b68f848`: ADR-0011, 194 linhas, só documento; G0 limpo (2 arquivos próprios). Lido inteiro pelo coordenador | 3 achados do coordenador devolvidos ao autor: F1 alto (passo 7 não recusa diretório de dados novo já existente; a volta apagaria dados mais novos numa segunda tentativa), F2 médio (roteiro executa código da árvore compartilhada), F3 médio (ensaio com `msb` real e envio só por disciplina) | delta do autor → releitura do delta → integração; aprovação do operador antes de SEC-01b |
+| DATA-01a | Opus / high | **aceita; integrada (`int/ok-002`)** | `373c340` + delta `405b79c`: ADR-0010 (backup e restauração, só modo frio), 35 casos de teste numerados (7 e 9 adiados), medições em bancos temporários. Lido inteiro pelo coordenador; cerca conferida no código (`src/runtime-store.ts:285-292`); delta relido | — | libera DATA-01b quando FND-03 integrar. Uso sobre dados reais: ato do operador |
+| SEC-01a | Opus / high | **aceita como proposta; integrada (`int/ok-003`)** | `b68f848` + delta `e49d0b3`: ADR-0011. Os três achados do coordenador corrigidos e relidos: destino de dados tem de ser novo e a volta nunca apaga dados posteriores (F1); nenhum passo do roteiro executa código da árvore compartilhada, exceto a volta ao layout antigo, declarada (F2); ensaio roda com `PATH` sem `msb`, e confere o efeito antes de prosseguir (F3) | **aprovação do operador** dos 9 pontos do ADR §11 antes de SEC-01b | SEC-01b só no Lote A. Pequena conciliação pendente: o passo 6 do roteiro cita `COCKPIT_DATA_DIR`, mas a ferramenta do ADR-0010 recebe `--data-dir`; acerta-se no runbook de SEC-01b |
 | FND-03 | Sonnet / medium | aguardando | — | FND-04 integrada | brief na abertura |
-| PROV-05 | Sonnet / medium | aguardando vaga | — | — | leva 2 |
-| INT-02a | Opus / high | aguardando vaga | — | — | leva 2 |
+| PROV-05 | Sonnet / medium | em execução | — | — | revisão Sonnet / medium |
+| INT-02a | Opus / high | em execução | — | — | conferência por amostra do coordenador |
 | FND-01 | Haiku / medium | aguardando vaga | — | — | leva 2 |
 | ORCH-01a | Sonnet / high | aguardando vaga | — | — | leva 3 |
 | DATA-01b | Sonnet / high | aguardando | — | DATA-01a aceita; FND-03 integrada | leva 3 |
@@ -51,14 +51,16 @@ Teto é limite, não meta. Medido = total informado pela ferramenta de agentes a
 | OPS-01 | 250 mil | — | — |
 | FND-04 | 80 mil | — | — |
 | INT-01a | 250 mil | 183 551 | 13 min 29 s |
-| DATA-01a | 250 mil | 167 122 (execução; delta à parte) | 12 min 49 s |
-| SEC-01a | 250 mil | 137 559 (execução; delta à parte) | 10 min 9 s |
+| DATA-01a | 250 mil | 179 071 (execução 167 122 + delta) | 12 min 49 s + 1 min 2 s |
+| SEC-01a | 250 mil | 164 093 (execução 137 559 + delta) | 10 min 9 s + 2 min 34 s |
 
 ## Integração
 | Marca | Commit | Conteúdo | Gate |
 | --- | --- | --- | --- |
 | `int/ok-000` | `b571f26` | plano + briefs da leva 1; só documentos | G0; `artifact --check` PASS |
-| `int/ok-001` | (merge de `task/INT-01a-auth-review`) | `docs/reviews/auth-profiles-p0.md` + handoff; só documentos | G0 limpo (2 arquivos próprios); `artifact --check` PASS |
+| `int/ok-001` | `80ae6b8` | `docs/reviews/auth-profiles-p0.md` + handoff; só documentos | G0 limpo (2 arquivos próprios); `artifact --check` PASS |
+| `int/ok-002` | 49e2cb1 | ADR-0010 + handoff; só documentos | G0 limpo; `artifact --check` PASS |
+| `int/ok-003` | 3f53154 | ADR-0011 + handoff; só documentos | G0 limpo; `artifact --check` PASS |
 
 ## Bloqueios e pendências do operador
 - DH-16 (uma leitura dentro de VM, HUM-01b): continua aberta.

@@ -2,3 +2,4 @@
 2026-11-17T14:53:34Z load1=0.33 mem_avail_mb=3269 claude_rss_mb=368 bun_rss_mb=0 evento=leva-1-ativa agentes=4
 2026-11-17T14:58:00Z load1=0.85 mem_avail_mb=2925 claude_rss_mb=398 bun_rss_mb=67 evento=leva-1-ativa agentes=5
 2026-11-17T15:05:35Z load1=0.37 mem_avail_mb=3007 claude_rss_mb=390 bun_rss_mb=69 evento=sec-01a-entregue agentes=5
+2026-11-17T15:09:41Z load1=0.28 mem_avail_mb=3050 claude_rss_mb=414 bun_rss_mb=92 evento=int-ok-003 agentes=4(OPS-01,FND-04,INT-02a,PROV-05)
