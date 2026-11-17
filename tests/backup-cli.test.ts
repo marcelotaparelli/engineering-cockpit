@@ -1,0 +1,226 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { backup } from "../src/backup.ts";
+import {
+  buildData, counts, dropRoot, dumpDatabase, integrity, makeDest, makeRoot, REPO, runCli, runInline, snapshotDir, STORE_MODULE, type Built, type Ran,
+} from "./backup-support.ts";
+
+/** ADR-0010 s9: the CLI as a real subprocess — cases 1, 5, 26, 27, 30, 31 — and the round trip (ensaio). */
+let root: string;
+let source: Built;
+let dest: string;
+
+beforeEach(() => { root = makeRoot(); source = buildData(root); dest = makeDest(root); });
+afterEach(() => dropRoot(root));
+
+const BACKUP_MODULE = join(REPO, "src", "backup.ts");
+const KILL_SELF = `
+  const { ${"restore"}, backup } = require(process.env.BACKUP_MODULE);
+  const hook = step => { if (step === process.env.KILL_AT) process.kill(process.pid, "SIGKILL"); };
+  if (process.env.WHAT === "backup") backup({ dataDir: process.env.DATA_DIR, mode: "host", dest: process.env.DEST }, { hook });
+  else restore({ from: process.env.FROM, dataDir: process.env.DATA_DIR, mode: "host" }, { hook });
+`;
+
+/** A one-line JSON refusal or result, nothing on stderr. */
+function oneJsonLine(ran: Ran): Record<string, unknown> {
+  expect(ran.err).toBe("");
+  expect(ran.out.endsWith("\n")).toBe(true);
+  expect(ran.out.trimEnd().includes("\n")).toBe(false);
+  expect(ran.json).not.toBeNull();
+  return ran.json!;
+}
+
+describe("CLI and the round trip (ADR-0010 s9)", () => {
+  test("caso 1: cold round trip by subprocess (backup, then restore into another <dataDir>): every row, integrity_check and digest.key equal", async () => {
+    const log: { step: string; argv: string[]; exit: number | null; stdout: unknown }[] = [];
+    const step = async (name: string, args: string[]) => {
+      const ran = await runCli(args);
+      log.push({ step: name, argv: ["bun", "--no-env-file", "scripts/backup.ts", ...args], exit: ran.code, stdout: ran.json });
+      return ran;
+    };
+    const originalCounts = {
+      runtime: counts(join(source.runtimeDir, "runtime.sqlite")), grants: counts(join(source.runtimeDir, "grants.sqlite")),
+    };
+    const integrityBefore = { runtime: integrity(join(source.runtimeDir, "runtime.sqlite")), grants: integrity(join(source.runtimeDir, "grants.sqlite")) };
+
+    const made = await step("backup", ["backup", "--data-dir", source.dataDir, "--mode", "host", "--dest", dest]);
+    expect(made.code).toBe(0);
+    const done = oneJsonLine(made);
+    expect(done.event).toBe("backup.done");
+    const backupDir = done.path as string;
+    const verified = await step("verify", ["verify", "--from", backupDir]);
+    expect([verified.code, oneJsonLine(verified).event]).toEqual([0, "backup.verified"]);
+
+    const fresh = join(root, "restored");
+    mkdirSync(fresh, { mode: 0o700 });
+    const restored = await step("restore", ["restore", "--from", backupDir, "--data-dir", fresh, "--mode", "host"]);
+    expect(restored.code).toBe(0);
+    expect(oneJsonLine(restored).event).toBe("restore.done");
+    expect(oneJsonLine(restored).pre_restore).toBeNull();
+
+    const restoredDir = join(fresh, "runtime-host");
+    for (const name of ["runtime.sqlite", "grants.sqlite"]) {
+      expect(dumpDatabase(join(restoredDir, name))).toEqual(dumpDatabase(join(source.runtimeDir, name)));
+      expect(integrity(join(restoredDir, name))).toBe(integrityBefore[name === "runtime.sqlite" ? "runtime" : "grants"]);
+    }
+    expect(integrityBefore.runtime).toBe('[{"integrity_check":"ok"}]');
+    expect(readFileSync(join(restoredDir, "digest.key")).equals(source.key!)).toBe(true);
+    expect(counts(join(restoredDir, "runtime.sqlite"))).toEqual(originalCounts.runtime);
+    expect(counts(join(restoredDir, "grants.sqlite"))).toEqual(originalCounts.grants);
+
+    // The way back: change the original, restore the backup over it; the changed directory is kept beside it, never removed.
+    const change = await runInline(`
+      const { RuntimeStore } = require(process.env.STORE_MODULE);
+      const store = new RuntimeStore(process.env.DB_PATH);
+      store.createSession({ sessionId: "s9", target: { provider: "claude", projectId: "alpha", vmName: "claude-alpha", vmInstanceId: null, discoveryVersion: "v1" }, providerSessionId: "p9", createdAt: "2026-11-17T11:00:00.000Z", lastObservedAt: "2026-11-17T11:00:00.000Z" });
+      store.close();
+    `, { STORE_MODULE, DB_PATH: join(source.runtimeDir, "runtime.sqlite") });
+    expect(change.code).toBe(0);
+    const changed = snapshotDir(source.runtimeDir);
+    const volta = await step("restore over the original", ["restore", "--from", backupDir, "--data-dir", source.dataDir, "--mode", "host"]);
+    expect(volta.code).toBe(0);
+    const aside = oneJsonLine(volta).pre_restore as string;
+    expect(snapshotDir(aside)).toEqual(changed);
+    expect(counts(join(source.runtimeDir, "runtime.sqlite"))).toEqual(originalCounts.runtime);
+    expect(integrity(join(source.runtimeDir, "runtime.sqlite"))).toBe(integrityBefore.runtime);
+    expect(counts(join(aside, "runtime.sqlite")).sessions).toBe(originalCounts.runtime.sessions! + 1);
+
+    const out = process.env.CK_BACKUP_EVIDENCE;
+    if (out) {
+      const tables = (name: string, dir: string) => ({ name, counts: counts(join(dir, name)), integrity_check: integrity(join(dir, name)) });
+      writeFileSync(out, JSON.stringify({
+        steps: log,
+        source: [tables("runtime.sqlite", restoredDir), tables("grants.sqlite", restoredDir)],
+        original_after_way_back: [tables("runtime.sqlite", source.runtimeDir), tables("grants.sqlite", source.runtimeDir)],
+        changed_kept_aside: tables("runtime.sqlite", aside),
+        integrity_before_on_original: integrityBefore,
+        digest_key_bytes_equal: true,
+        manifest_files: JSON.parse(readFileSync(join(backupDir, "manifest.json"), "utf8")).files.map((file: { name: string; bytes: number; user_version?: number; copy_ms?: number }) => ({ name: file.name, bytes: file.bytes, user_version: file.user_version ?? null, copy_ms: file.copy_ms ?? null })),
+        backup_dir_mode: (statSync(backupDir).mode & 0o777).toString(8),
+      }, null, 2));
+    }
+  });
+
+  test("caso 5: backup directory 0700 and every file 0600 with nlink 1, even with umask 022 in the parent", async () => {
+    const previous = process.umask(0o022);
+    let ran: Ran;
+    try { ran = await runCli(["backup", "--data-dir", source.dataDir, "--mode", "host", "--dest", dest]); }
+    finally { process.umask(previous); }
+    expect(ran.code).toBe(0);
+    const path = ran.json!.path as string;
+    expect(statSync(path).mode & 0o777).toBe(0o700);
+    for (const name of readdirSync(path)) {
+      const info = statSync(join(path, name));
+      expect([name, info.mode & 0o777, info.nlink]).toEqual([name, 0o600, 1]);
+    }
+  });
+
+  test("caso 26: src/backup.ts and scripts/backup.ts contain none of the removal patterns of ADR s4", () => {
+    const patterns = ["rmSync", "rm(", "unlinkSync", "unlink(", "rmdirSync", "rmdir(", "truncate"];
+    for (const file of [join(REPO, "src", "backup.ts"), join(REPO, "scripts", "backup.ts")]) {
+      const text = readFileSync(file, "utf8");
+      for (const pattern of patterns) expect([file, pattern, text.includes(pattern)]).toEqual([file, pattern, false]);
+    }
+  });
+
+  test("caso 27: usage errors exit 2 with usage_invalid; refusals exit 1 with one JSON line; the output never carries digest.key", async () => {
+    const usage: string[][] = [
+      [], ["bogus"], ["backup"], ["verify"], ["verify", "--from"],
+      ["backup", "--data-dir", source.dataDir, "--mode", "host", "--mode", "host"],
+      ["backup", "--data-dir", source.dataDir, "--mode", "host", "--dest", dest, "--dest", dest],
+      ["backup", "--data-dir", source.dataDir, "--mode", "host", "--dest", dest, "--live", "x"],
+      ["backup", "--data-dir", source.dataDir, "--mode", "other", "--dest", dest],
+      ["verify", "--from", dest, "--from", dest],
+    ];
+    for (const args of usage) {
+      const ran = await runCli(args);
+      expect([args, ran.code, oneJsonLine(ran).code]).toEqual([args, 2, "usage_invalid"]);
+    }
+    expect(readdirSync(dest)).toEqual([]);
+
+    const refusal = await runCli(["backup", "--data-dir", source.dataDir, "--mode", "mock", "--dest", dest]);
+    expect(refusal.code).toBe(1);
+    expect(oneJsonLine(refusal)).toEqual({ event: "backup.refused", code: "runtime_dir_unsafe" });
+    const missing = await runCli(["verify", "--from", join(root, "nothing")]);
+    expect([missing.code, oneJsonLine(missing).code]).toEqual([1, "backup_incomplete"]);
+
+    const key = source.key!;
+    const outputs: string[] = [];
+    const made = await runCli(["backup", "--data-dir", source.dataDir, "--mode", "host", "--dest", dest]);
+    outputs.push(made.out, made.err);
+    const backupDir = made.json!.path as string;
+    outputs.push((await runCli(["verify", "--from", backupDir])).out);
+    const target = join(root, "target");
+    mkdirSync(target, { mode: 0o700 });
+    const restored = await runCli(["restore", "--from", backupDir, "--data-dir", target, "--mode", "host"]);
+    outputs.push(restored.out, restored.err, refusal.out, missing.out);
+    outputs.push((await runCli(["restore", "--from", backupDir, "--data-dir", target, "--mode", "mock"])).out);
+    for (const text of outputs) {
+      for (const secret of [key.toString("hex"), key.toString("base64"), key.toString("base64url"), key.toString("latin1")]) expect(text.includes(secret)).toBe(false);
+    }
+  });
+
+  test("caso 30: SIGKILL during restore at restore:staged and at restore:moved_aside -> the on-disk state of ADR s6.4, no original byte lost", async () => {
+    const original = snapshotDir(source.runtimeDir);
+    const fresh = join(root, "backup-src");
+    mkdirSync(fresh, { mode: 0o700 });
+    const other = buildData(fresh, { key: true });
+    const from = (await runCli(["backup", "--data-dir", other.dataDir, "--mode", "host", "--dest", dest])).json!.path as string;
+    const env = (killAt: string) => ({ BACKUP_MODULE, KILL_AT: killAt, WHAT: "restore", FROM: from, DATA_DIR: source.dataDir });
+
+    // after `.restore-staging` is created, before `moved_aside`: the current data are intact, the service starts on them
+    const staged = await runInline(KILL_SELF, env("restore:staged"));
+    expect(staged.signal).toBe("SIGKILL");
+    expect(snapshotDir(source.runtimeDir)).toEqual(original);
+    const stagingA = readdirSync(source.dataDir).filter(name => name.startsWith(".restore-staging-"));
+    expect(stagingA.length).toBe(1);
+    expect(readdirSync(join(source.dataDir, stagingA[0]!)).sort()).toEqual(["digest.key", "grants.sqlite", "runtime.sqlite"]);
+    const again = await runCli(["restore", "--from", from, "--data-dir", source.dataDir, "--mode", "host"]);
+    expect([again.code, oneJsonLine(again).code]).toEqual([1, "restore_leftover"]);
+    // runbook, row 1: put the leftover out of the way, then restore works
+    renameSync(join(source.dataDir, stagingA[0]!), join(source.dataDir, `leftover-${stagingA[0]!.slice(1)}`));
+    expect(snapshotDir(source.runtimeDir)).toEqual(original);
+
+    // after `moved_aside`, before the second rename: no runtime-<mode>; the data are in .pre-restore and in the staging
+    const moved = await runInline(KILL_SELF, env("restore:moved_aside"));
+    expect(moved.signal).toBe("SIGKILL");
+    expect(existsSync(source.runtimeDir)).toBe(false);
+    const entries = readdirSync(source.dataDir);
+    const pre = entries.filter(name => name.startsWith("runtime-host.pre-restore-"));
+    const stagingB = entries.filter(name => name.startsWith(".restore-staging-"));
+    expect([pre.length, stagingB.length]).toEqual([1, 1]);
+    expect(snapshotDir(join(source.dataDir, pre[0]!))).toEqual(original);
+    const next = await runCli(["restore", "--from", from, "--data-dir", source.dataDir, "--mode", "host"]);
+    expect([next.code, oneJsonLine(next).code]).toEqual([1, "restore_leftover"]);
+    // a service starting now creates an empty runtime and loses nothing (the data are beside it)
+    const empty = await runInline(`const { RuntimeStore } = require(process.env.STORE_MODULE); new RuntimeStore(process.env.DB_PATH).close(); console.log("started")`,
+      { STORE_MODULE, DB_PATH: join(source.runtimeDir, "runtime.sqlite") });
+    expect([empty.code, empty.out.trim()]).toEqual([0, "started"]);
+    expect(snapshotDir(join(source.dataDir, pre[0]!))).toEqual(original);
+    // runbook, row 2 (go back): move the empty runtime aside, put the previous one back, move the staging out of the way
+    renameSync(source.runtimeDir, join(source.dataDir, "runtime-host.empty"));
+    renameSync(join(source.dataDir, pre[0]!), source.runtimeDir);
+    renameSync(join(source.dataDir, stagingB[0]!), join(source.dataDir, `leftover-second-${stagingB[0]!.slice(1)}`));
+    expect(snapshotDir(source.runtimeDir)).toEqual(original);
+    const redo = await runCli(["restore", "--from", from, "--data-dir", source.dataDir, "--mode", "host"]);
+    expect([redo.code, oneJsonLine(redo).event]).toEqual([0, "restore.done"]);
+    expect(dumpDatabase(join(source.runtimeDir, "runtime.sqlite"))).toEqual(dumpDatabase(join(from, "runtime.sqlite")));
+  });
+
+  test("caso 31: SIGKILL during backup (at backup:copied:runtime.sqlite) -> only .partial-* in <dest>, source intact, verify refuses with backup_incomplete", async () => {
+    const original = snapshotDir(source.runtimeDir);
+    const killed = await runInline(KILL_SELF, { BACKUP_MODULE, KILL_AT: "backup:copied:runtime.sqlite", WHAT: "backup", DATA_DIR: source.dataDir, DEST: dest });
+    expect(killed.signal).toBe("SIGKILL");
+    const entries = readdirSync(dest);
+    expect(entries.length).toBe(1);
+    expect(entries[0]!.startsWith(".partial-cockpit-backup-host-")).toBe(true);
+    expect(snapshotDir(source.runtimeDir)).toEqual(original);
+    const verified = await runCli(["verify", "--from", join(dest, entries[0]!)]);
+    expect([verified.code, oneJsonLine(verified).code]).toEqual([1, "backup_incomplete"]);
+    // the fence died with the process: a backup now works, beside the leftover (which is not touched)
+    const retry = backup({ dataDir: source.dataDir, mode: "host", dest }, { now: () => new Date(Date.now() + 3_600_000) });
+    expect(retry.partial_left).toBeNull();
+    expect(readdirSync(dest).length).toBe(2);
+  });
+});

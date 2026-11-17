@@ -29,8 +29,22 @@ export function dropRoot(root: string): void { rmSync(root, { recursive: true, f
 export interface Built { root: string; dataDir: string; runtimeDir: string; key: Buffer | null; runningRun: string }
 export interface BuildOptions { mode?: Mode; grants?: boolean; key?: boolean }
 
-/** A data directory made by the real stores: sessions, runs (terminal and one left running), journal, approvals, history, grants. */
+/**
+ * A data directory made by the real stores: sessions, runs (terminal and one left running), journal, approvals, history, grants.
+ * Built in a short-lived child process: `Database.close()` of Bun keeps the file descriptor while cached statements are alive, and
+ * a lingering descriptor in the test process would be seen by the CLI's holder probe as a running Cockpit.
+ */
 export function buildData(root: string, options: BuildOptions = {}): Built {
+  const child = Bun.spawnSync([process.execPath, "--no-env-file", "-e", `require(process.env.SUPPORT).buildInProcess(process.env.ROOT, JSON.parse(process.env.OPTS))`], {
+    env: { ...process.env, SUPPORT: import.meta.path, ROOT: root, OPTS: JSON.stringify(options) }, stdout: "pipe", stderr: "pipe", cwd: REPO,
+  });
+  if (child.exitCode !== 0) throw new Error(`fixture build failed: ${child.stderr.toString()}`);
+  const dataDir = join(root, "data");
+  const runtimeDir = join(dataDir, `runtime-${options.mode ?? "host"}`);
+  return { root, dataDir, runtimeDir, key: options.key === false ? null : readFileSync(join(runtimeDir, "digest.key")), runningRun: "r3" };
+}
+/** The in-process builder (used by `buildData` inside its child). */
+export function buildInProcess(root: string, options: BuildOptions = {}): Built {
   const mode = options.mode ?? "host";
   const dataDir = join(root, "data");
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
