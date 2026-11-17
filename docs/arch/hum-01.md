@@ -1,93 +1,118 @@
 # HUM-01 — auditoria somente leitura no host Arch (procedimento verificável)
 
-Escopo aprovado por DH-11: só leitura, só no host, sem reiniciar serviço, sem operar VM, sem abrir credencial. Plano: `docs/architecture/MASTER-EXECUTION-PLAN.md` §6 (HUM-01). Este documento não afirma nada sobre o Arch além do que está marcado **[A]** (atestado do operador).
+Escopo aprovado por DH-11: só leitura, só no host, sem reiniciar serviço, sem operar VM, sem acessar conteúdo de credencial. Plano: `docs/architecture/MASTER-EXECUTION-PLAN.md` §6 (HUM-01). Rodada 3 de OPS-01: coletor **mínimo**, que não executa nada do repositório e só grava contagens, palavras de vocabulário fechado e caminhos validados. Este documento não afirma nada sobre o Arch além do que está marcado **[A]**.
 
 ## O que é identificado (o operador confere antes de rodar)
 
 | Item | Valor |
 | --- | --- |
-| Coletor | `scripts/hum-01-collect.sh` (POSIX `sh`) |
-| Commit que fixa o coletor | `e10fa16` (SHA completo: `e10fa16812668acd33147f9c168babf944156d2a`), branch `task/OPS-01-hum01`. Se a integração reescrever commits, vale o SHA-256 abaixo, não o do commit. |
-| SHA-256 do coletor | `e4eb6bce46fba74f6ddfda8cf1570c40070ee9b6a84deaf8e9f0d615bc4421b4` |
-| Este documento | commit posterior; o SHA-256 acima é o que o operador compara com o relatório de aprovação |
+| Coletor | `scripts/hum-01-collect.sh` (POSIX `sh`; testado com `dash` e com `bash` invocado como `sh`, que é o `/bin/sh` do Arch) |
+| Commit que fixa o coletor | `88524f9` (SHA completo `88524f9d840eea047760b77164745c54a9c259bb`), branch `task/OPS-01-hum01`. Se a integração reescrever commits, vale o SHA-256 abaixo |
+| SHA-256 do coletor | `64c221fd2c76244d633fa8a9454763771ace7f4066de9a3f9bcac312393dd8b7` |
+| Este documento | commit posterior; o operador compara o SHA-256 acima com o do relatório de aprovação |
 
 ## Fatos atestados [A]
 
 - A unidade systemd usa o repositório compartilhado como `WorkingDirectory` e `ExecStart`; o serviço estava inativo na consulta do operador. [A]
 - O checkout de instalação é o repositório compartilhado, em `develop`. [A]
 
-Consequência de projeto (não é fato sobre o Arch): o coletor funciona com o serviço inativo; o que exige processo vivo vira `NOT_VERIFIED`.
+Consequência de projeto: o coletor não precisa do serviço ativo nem do repositório; ele não recebe o caminho do repositório.
 
-## Procedimento do operador (nada é escrito no repositório compartilhado)
+## Procedimento do operador
 
-1. Extrair o coletor de um commit **para fora** do repositório e conferir o hash:
+1. Extrair o coletor de um commit para **fora** do repositório e conferir o hash:
    ```
    mkdir -m 700 ~/hum01 && cd ~/hum01
-   git -C <repo-compartilhado> show e10fa16:scripts/hum-01-collect.sh > hum-01-collect.sh
-   sha256sum hum-01-collect.sh        # deve ser e4eb6bce46fba74f6ddfda8cf1570c40070ee9b6a84deaf8e9f0d615bc4421b4
+   git -C <repo-compartilhado> show 88524f9:scripts/hum-01-collect.sh > hum-01-collect.sh
+   sha256sum hum-01-collect.sh    # tem de ser 64c221fd2c76244d633fa8a9454763771ace7f4066de9a3f9bcac312393dd8b7
    ```
-   Se o valor diferir do relatório de aprovação, parar. Opcional: `sh -n hum-01-collect.sh`.
-2. Ler o que seria executado, sem executar nada: `sh hum-01-collect.sh --print`. `--help` repete o que as ferramentas dos passos 2 e 3 fazem por baixo.
-3. Rodar **com a conta do operador** (o coletor recusa uid 0), com o caminho do repositório e a saída em diretório **novo**, fora de qualquer árvore Git e fora do repositório (caminhos reais são comparados, links incluídos):
+   Valor diferente do relatório de aprovação: parar. Opcional: `sh -n hum-01-collect.sh`.
+2. Ver tudo o que será executado, sem executar nada: `sh hum-01-collect.sh --print`. Não há nada "por baixo": cada comando que o coletor executa aparece ali (com `<L>`, `<path>`, `<target>` onde o valor só existe na hora).
+3. Rodar com a conta do operador (uid 0 é recusado), saída num diretório **novo**, absoluto, fora de qualquer árvore Git (o pai é resolvido com `realpath` antes da conferência):
    ```
-   sh hum-01-collect.sh --repo <repo-compartilhado> --out ~/hum01/out-$(date +%Y%m%d-%H%M)
+   sh hum-01-collect.sh --out ~/hum01/out-$(date +%Y%m%d-%H%M)
    ```
-   Passos 2 e 3 ficam `NOT_VERIFIED`. Para incluí-los (ver "Passos 2 e 3"): `--execute-installation-checkout-code --manifest-sha256 <hash do docs/artifact.sha256 publicado no relatório de liberação>`.
-4. Conferir `REPORT.md` e `MANIFEST.sha256` (`cd <out> && sha256sum -c MANIFEST.sha256`; o manifesto cobre também `.work/`), olhar `.work/` (só temporários das ferramentas e estágios já filtrados) antes de entregar o diretório.
+   Se o próprio `HOME` estiver dentro de uma árvore Git, essa saída é recusada; use outro diretório fora de Git.
+4. Conferir antes de entregar: `cd <out> && sha256sum --check --strict MANIFEST.sha256`, e ler os arquivos (poucos e curtos).
 
-Código de saída: 0 tudo observado; 1 algum `FAIL`; 2 algum `NOT_VERIFIED`; 64 erro de uso ou recusa. Diretório 0700, arquivos 0600. Variáveis `HUM01_OS_RELEASE`, `HUM01_PROC` só valem com `HUM01_TEST=1`; nesse modo (e só nele uid 0 é aceito) a saída, o resumo e o `REPORT.md` dizem **MODO DE TESTE**: nunca é leitura de um host real.
+Saída: diretório 0700, arquivos 0600: `status.tsv`, `REPORT.md`, um arquivo por passo e `MANIFEST.sha256`, que cobre todos os outros. Código de saída: **0** tudo `OBSERVED`; **2** algum `NOT_VERIFIED`; **3** modo de teste que, fora dele, terminaria 0; **64** uso inválido ou recusa. Não existe mais `FAIL` (o que podia falhar executava código do repositório e saiu).
 
-## Princípio da saída: extração positiva
+**Modo de teste** (`HUM01_TEST=1`, só para a VM de desenvolvimento, que roda como root): aceita uid 0 e os ganchos `HUM01_OS_RELEASE` e `HUM01_PROC` (fora dele os ganchos são recusados). Fica visível em todo artefato: a primeira linha de **cada** arquivo de saída é `mode=TEST` (numa leitura real, `mode=HOST`), inclusive `status.tsv`; a saída padrão e o `REPORT.md` dizem **MODO DE TESTE**; uma execução limpa termina com código 3, nunca 0.
 
-Nenhuma linha de launcher, de `msb list`, de `ExecStart`, de `cockpit.env` ou de saída de ferramenta é gravada inteira. Cada fonte tem um filtro que diz o que pode sair; o que não casa vira `unclassified_lines=N`, sem conteúdo. Não existe mascaramento de linha inteira.
+## O que sai, por fonte
+
+Nenhuma linha de nenhuma fonte é gravada. A saída bruta de cada comando fica só em variáveis `R_*` na memória do shell, e nenhuma delas é gravada, impressa ou copiada para variável que não seja `R_*` (o verificador estático confere; os validadores `ok`, `parse_stat` e os `case` de vocabulário são o único caminho para a saída). O que sai:
 
 | Fonte | O que sai |
 | --- | --- |
-| `systemctl show` | `WorkingDirectory`, `ActiveState`, `LoadState`, caminho do executável do `ExecStart` (sem argumentos), caminho do `EnvironmentFiles` |
-| launchers | nomes de variável (sem valor), nomes de flag, subcomando de `msb`, vocabulário fixo (`auth.json`, `CODEX_HOME`, `OPENAI_API_KEY`…), origem de volume e de `--mount src=`, contagem de linhas |
-| `msb list --format json` | só pares `name`/`status`/`state`; contagem de campos vistos |
-| `msb --help` | só nomes de subcomando |
-| `cockpit.env` | só `COCKPIT_DATA_DIR=<caminho>` (formato diferente: `<unrecognised_value_format>`); das outras chaves só o nome (maiúsculas com `_`) |
-| `stat` | tipo, modo, dono, tamanho, data, caminho |
-| `doctor` / `f1-accept` | só status e id da verificação (e, no `f1-accept`, o código de motivo e o `overall`) |
+| `systemctl --user show` | `WorkingDirectory`, caminho do `EnvironmentFiles` e, do `ExecStart`, só o caminho do executável (primeiro campo `path=`), como caminho absoluto validado (`[A-Za-z0-9._/@+-]`, até 200 caracteres) ou `unrecognised_format`; `ActiveState` e `LoadState` por vocabulário fechado, senão `other_value` |
+| `msb --version` | só um número de versão (`[0-9.]`), senão `unrecognised_format` |
+| `msb --help` | só o número de linhas |
+| `msb list` | número de linhas de VM, número de cabeçalhos e contagem por estado do vocabulário `running`, `stopped`, `created`, `paused`, `exited`, `error` (também com inicial maiúscula); linha sem nenhuma ou com mais de uma dessas palavras conta em `state_other_or_ambiguous`. Nenhum nome. Saída em JSON não é contada (`NOT_VERIFIED`) |
+| launchers | por launcher: número de ordem, diretório (`sandboxes_agent`, `bin`, `local_bin`), campos de `stat` e contagens de linhas que casam com padrões fixos (`msb run`, `msb exec`, `msb start`, `msb stop`, `msb remove`, `msb create`, `--volume`, ` -v `, `--mount`, `--env`, ` -e `, `.local/share`, `.local/state`, `.config`) e total de linhas. Nenhum texto, nome de arquivo, nome de variável ou origem de volume |
+| credenciais | por arquivo: o tipo (`codex_auth_json`, `claude_credentials_json`, `claude_oauth_token`, `cockpit_token`, `sandboxes_agent_*`) e os campos de `stat`; nunca o caminho (poderia conter nome de VM) |
+| `stat` | tipo, modo, dono, grupo, número de links, tamanho, `mtime` em segundos |
+| `cockpit.env` | `COCKPIT_DATA_DIR=absent`; ou `present value=<caminho>` quando a última linha `COCKPIT_DATA_DIR=` traz um caminho absoluto de uma linha com caracteres de caminho; ou `present value_format=unrecognised` (aspas, espaço, várias linhas, relativo, `export`). Das demais chaves, só a contagem de linhas `NOME=`; nenhum nome de chave |
+| `/proc` | número de CPUs, `MemTotal`, `MemAvailable`, `avg10/avg60/avg300` de pressão |
+| `ps` | por processo de VMM de nome conhecido (`msb`, `microsandbox`, `libkrun`, `krun`, `qemu-system-*`, `firecracker`, `cloud-hypervisor`, `crosvm`): o nome do vocabulário e o RSS; e a contagem. Sem pid, sem argumentos, sem nome de VM |
+| `bun`/`msb` (h3) | caminho e alvo resolvido (validados), dono, modo e se o alvo está numa árvore Git. Nenhum dos dois é executado neste passo |
+| `git` (h4) | `true` ou `false` e o código de saída |
 
-Launchers que são link simbólico não são lidos (`skipped_symlink=`). Limites: nomes de variável e de flag aparecem; um valor multilinha em `cockpit.env` pode expor como "nome" uma linha seguinte em maiúsculas com `_` e `=` (só o nome, nunca o valor); o `report.json` que o `f1-accept` grava ele mesmo em `<out>/f1-real-readonly/` não passa por filtro (conferido pelo revisor: sem valores).
+Launcher ou `cockpit.env` que é link simbólico não é lido; que é link físico (mais de um link) só recebe `stat` (`not_read=hard_link`). Diretório de launchers que é link simbólico é pulado.
 
-## Passos, comandos e o que cada um responde
+## Passos
 
-Cada passo é independente; pré-requisito ausente dá `NOT_VERIFIED`, nunca `PASS`. Fora de um host com `ID=arch` em `/etc/os-release`, todos dão `NOT_VERIFIED` (caso da VM de desenvolvimento). Nenhum comando que resolva para dentro do repositório (ou da saída) é executado.
+Cada passo é independente; pré-requisito ausente ou comando que falha dá `NOT_VERIFIED`, nunca `OBSERVED`. Fora de um host com `ID=arch` em `/etc/os-release`, todos dão `NOT_VERIFIED` (caso desta VM: código 2).
 
 | Passo | Comando | Responde |
 | --- | --- | --- |
 | 1 | `systemctl --user show engineering-cockpit.service -p WorkingDirectory -p ExecStart -p EnvironmentFiles -p ActiveState -p LoadState` | A1 |
-| 2 | `sha256sum` (verificação) e depois `<bun> --no-env-file scripts/service.ts doctor` (cwd = repositório) — **opt-in** | A1, saúde |
-| 3 | idem, depois `<bun> --no-env-file scripts/f1-acceptance.ts real-readonly <out>/f1-real-readonly` — **opt-in**, sem login | A2 |
-| 4 | `msb --version`; `msb --help`; `msb list --format json` (duas vezes: pares e contagem de campos) | A6 |
-| 5 | `stat` e `grep` de texto dos launchers `*sandbox*.sh` em `~/sandboxes/agent`, `~/bin`, `~/.local/bin` | A3 |
-| 6 | `stat` de `~/.codex/auth.json`, `~/.claude/.credentials.json`, `~/.claude/oauth-token` e dos achados por `find` em `~/sandboxes/agent`; falha do `find` dá `NOT_VERIFIED` | A4 (host) |
-| 7 | `nproc`; `grep` em `/proc/meminfo`; `cat /proc/pressure/{cpu,memory,io}`; `systemd-cgls --user --no-pager` (só nomes de unidade) | A5 |
-| 8 | `ps -eo pid=,rss=,etimes=,comm=`, só linhas de nomes exatos de VMM, só se o passo 4 registrou `status=` ou `state=` `running`/`started` | A5 |
-| h1 | linha `COCKPIT_DATA_DIR=` de `~/.config/engineering-cockpit/cockpit.env`; nomes das outras chaves; `stat` do `token` (nunca aberto) | ADR-0011 H1 (parcial) |
-| h3 | `command -v bun/msb`; `stat -c '%U %a %n'` do arquivo e do alvo de `realpath`; `--version` só se o binário está fora do repositório | ADR-0011 H3 |
-| h4 | `git -C "$HOME" rev-parse --is-inside-work-tree` (config global e do sistema do Git desligadas; `true`/`false`) | ADR-0011 H4 |
-| h5 | origens de volume dos launchers (`-v`, `--volume`, `--mount src=`), sem expandir variáveis, e se alguma menciona `.local` ou `.config` | ADR-0011 H5 |
+| 4 | `msb --version`; `msb --help`; `msb list` | A6 |
+| 5 | `stat`, `wc -l` e 14 `grep -c` de padrão constante em cada `*sandbox*.sh` de `~/sandboxes/agent`, `~/bin`, `~/.local/bin` | A3; ADR-0011 H5 (parcial) |
+| 6 | `stat` de `~/.codex/auth.json`, `~/.claude/.credentials.json`, `~/.claude/oauth-token`, `~/.config/engineering-cockpit/token` e dos mesmos nomes em `~/sandboxes/agent/*/` (direto, em `.codex/` e em `.claude/`) | A4 (host) |
+| 7 | `nproc`; `cat /proc/meminfo`; `cat /proc/pressure/{cpu,memory,io}` | A5 |
+| 8 | `ps -eo rss=,comm=` | A5 |
+| h1 | `stat`, dois `grep -c` e `cut -c 1-4096` de `~/.config/engineering-cockpit/cockpit.env` | ADR-0011 H1 (parcial) |
+| h3 | `command -v`, `realpath` e `stat -c '%U\|%a'` de `bun` e `msb` | ADR-0011 H3 |
+| h4 | `git -C "$HOME" rev-parse --is-inside-work-tree`; se o `git` falha, procura `.git` acima de `HOME` (só `test -e`) | ADR-0011 H4 |
 
-Mais: com os passos 2/3 executados, `find <repo> -newer <out>/.mark`: qualquer arquivo novo é `FAIL`; falha do próprio `find` é `NOT_VERIFIED`.
+Antes dos passos: `command -v` e `realpath` de cada ferramenta; ferramenta cujo caminho ou alvo resolvido está sob um diretório com `.git` **não é usada** (o passo que precisa dela vira `NOT_VERIFIED`). O próprio `realpath` não pode ser link simbólico nem estar em árvore Git (seu diretório é resolvido com `cd -P`); senão o coletor para (64) antes de criar a saída. Depois: `id -u`, `realpath` do pai da saída, `mkdir -m 700`, `date -u`, `cat /etc/os-release`; no fim, `sha256sum` dos arquivos de saída.
 
-Nunca: `msb exec`, `msb run`, `msb start/stop/remove`, `systemctl` com verbo que não seja `show`, comando dentro de VM, login, prompt, rede, escrita fora de `--out`. O teste estático examina a primeira palavra de **todo** segmento de comando do coletor, os argumentos de cada comando da lista fechada e todos os redirecionamentos, e rejeita onze mutações mostradas pela revisão.
+## Ferramentas (lista fechada)
 
-## Passos 2 e 3: executam código do checkout de instalação
+`systemctl --user show` (só a linha acima), `stat`, `grep` (só `-c`, `-F`, `-E`, com padrão entre aspas simples), `cut -c 1-4096` (só `cockpit.env`), `wc -l`, `cat` (só `/proc/meminfo`, `/proc/pressure/*`, `/etc/os-release`), `ps -eo rss=,comm=`, `nproc`, `command -v`, `realpath`, `git -C "$HOME" rev-parse --is-inside-work-tree`, `msb --version`, `msb --help`, `msb list`, `sha256sum`, `date -u`, `id -u`, `mkdir -m 700`. Embutidos do shell: `printf`, `[`/`test`, `command`, `set` (`-u`, `-f`, `+f`), `cd` (só `cd -P` no diretório do `realpath` e `cd` na saída, para o manifesto com nomes relativos), `shift`, `exit`, `return`, `continue`, `break`, `umask 077`. Sem `sed`, `awk`, `sort`, `find`, `xargs`, `eval`, `.`, `sh -c`, `tee`, `env`, `export`, `timeout`; nenhuma função executa `"$@"` além do executor único `x`. Sem `timeout`, um `msb` que trave trava o coletor: interromper com Ctrl-C e descartar o diretório (fica sem `MANIFEST.sha256`).
 
-Só rodam com `--execute-installation-checkout-code` **e** `--manifest-sha256 <hash>`. Antes de qualquer código do checkout, e só com ferramentas do sistema: `sha256sum --check --strict --quiet docs/artifact.sha256` dentro do repositório, e o SHA-256 do próprio `docs/artifact.sha256` tem de ser igual ao valor informado (publicado no relatório de liberação). Diferença ou falha: `NOT_VERIFIED` e nada é executado. O manifesto não cobre `node_modules` nem `tools/runtime` (o binário do bun); por isso o coletor prefere um `bun` do `PATH` fora do repositório e só então o do checkout (`bun_source` no relatório). O bun é chamado direto, nunca por `scripts/cockpit` (que faz `mkdir -p .cache/tmp` dentro do repositório); cache e temporários do bun ficam em `<out>/.work` e o cache do transpilador é desligado (`BUN_RUNTIME_TRANSPILER_CACHE_PATH=0`).
+## Verificador estático (`tests/hum-01-collect.test.ts`)
 
-O que essas ferramentas fazem por baixo (lido do código, não executado nesta VM): `systemctl --user show-environment` e `show`; `journalctl --user -u <unidade> -n 5000` (lido em memória, não impresso); `loginctl show-user` (Linger); `git rev-parse`; abrem o arquivo de token local do Cockpit para validar o formato (até 257 bytes; só válido/inválido é mantido); com o serviço ativo, leem `/proc/<pid>/environ` e `cmdline` (só nomes são usados); executam `<cada diretório do PATH do cockpit.env>/bun --version`; e fazem GETs sem autenticação em `127.0.0.1`, cada um deixando uma linha `auth_failed` no journal do serviço se ele estiver ativo.
+Examina toda linha executável, inclusive dentro de `case … ;;`, `if`, `for`, funções de uma linha e `$((…))`: primeira palavra só da lista fechada (embutidos acima, funções do próprio script, ou `x <destino> <ferramenta>`); argumentos de cada ferramenta por lista fechada exata (no `grep`: flags permitidas, um padrão constante e o operando `"$L"` ou `"$ENV_FILE"`); atribuições só a variáveis declaradas no bloco inicial e nunca como prefixo de comando; nenhuma variável como primeira palavra; nenhum `$(…)`, crase, subshell, pipe ou `&` fora do executor `x`, cujo texto é fixado pelo teste (é ele que lê `/dev/null` e descarta o stderr); redirecionamento de escrita só para `"$OUT/…"` (por `put` e `status`) e `/dev/null`, nenhum com `..`, nenhum de leitura; caminho de credencial (literal, ou variável que o recebe direta ou indiretamente) só como argumento de `stat` ou de `[ -e/-L/-f ]`; nenhuma variável `R_*` em `printf`, `put`, `status`, `die`, nem copiada para variável que não seja `R_*`; nenhum verbo proibido pelo critério 2 em linha de código (os padrões do passo 5 escrevem o verbo com um colchete, por exemplo `r[u]n`, para que a palavra literal não apareça). As 11 mutações da rodada 1 e as 10 da rodada 2 são testes que reprovam, mais 16 outras.
 
-## Decisões de projeto
+Alcance, com honestidade: o verificador é uma análise do texto do script, não um interpretador de shell; ele reduz o risco de uma edição futura introduzir comando ou saída fora do contrato, mas não prova a ausência de todo defeito. O controle real é o **SHA-256 conferido pelo operador** contra o relatório de aprovação, mais a revisão independente deste texto.
 
-**Passos 5 e 6: reimplementação no coletor (opção a), não extração das ferramentas (opção b).** `vm-cli-audit` e `auth-audit.sh` não existem na base; extrair de um SHA fixo exigiria checkout e código executando no host e um segundo hash. O equivalente de host cabe na lista fechada e é verificável pelo `--print`. A3 e A4 saem só da parte de host.
+## Fora deste coletor
+
+O aceite real somente leitura da F1 (`./scripts/cockpit f1-accept real-readonly`, sem `--with-login`) e o `./scripts/cockpit service doctor` (passos 2 e 3 do plano) são **atos separados do operador**; o coletor não os chama. O que eles executam, segundo as revisões 1 e 2 desta tarefa (que leram o código; não reexecutado nesta sessão): código TypeScript e o Bun **do checkout de instalação**, que é a árvore que as VMs de desenvolvimento alcançam; `systemctl --user show-environment` e `show`; `journalctl --user -u <unidade> -n 5000`; `loginctl show-user`; `git rev-parse`; abrem o arquivo de token do Cockpit para validar o formato (até 257 bytes); com o serviço ativo, leem `/proc/<pid>/environ` e `cmdline`; executam `bun --version` dos diretórios do `PATH` do `cockpit.env`; e fazem GETs sem autenticação no loopback (`127.0.0.1`), cada um deixando uma linha `auth_failed` no journal se o serviço estiver ativo. `scripts/cockpit` cria `.cache/tmp` dentro do repositório.
+
+Conferência prévia que o próprio operador pode fazer, só com `sha256sum`, dentro do checkout: `sha256sum --check --strict docs/artifact.sha256` (a árvore rastreada confere com o manifesto) e `sha256sum docs/artifact.sha256` comparado com o valor do relatório de liberação. Limite dessa conferência: o manifesto não cobre arquivos não rastreados (um `bunfig.toml` com `preload` seria executado, achado N1 da revisão 2), nem `node_modules`, nem o binário `tools/runtime/…/bun` (N2). Conferir não torna seguro executar código que uma VM pode ter alterado; a decisão de rodar é do operador.
+
+## O que a auditoria deixa de responder com este coletor
+
+- Saúde do serviço pelo `doctor` e aceite real da F1 (A1 saúde, A2): só pelo ato separado acima.
+- Dos launchers: nomes de variável, nomes de flag, origens de volume, nomes de arquivo. Sabe-se **quantas** linhas citam cada padrão, não **qual** volume ou variável; ADR-0011 H5 fica parcial (há linhas com `.local/share`, `.local/state`, `.config`, sem saber se são origens de volume).
+- Do `msb`: nomes de VM, nomes de subcomando do `--help`, e qualquer contagem se `msb list` imprimir JSON.
+- Das credenciais em `~/sandboxes/agent`: o caminho (só o tipo e o `stat`).
+- Do `cockpit.env`: os nomes das outras chaves; o valor de `COCKPIT_DATA_DIR` entre aspas.
+- Nomes de unidade do `systemd-cgls` (fora da lista de ferramentas); pid e tempo de vida dos processos de VMM.
+- A conferência "nada mudou no repositório" (não há mais o que executar nele).
 
 ## Limites desta evidência
 
-- O coletor só foi executado contra stand-ins nesta VM (Debian, sem `msb`, sem sessão systemd do usuário). O formato real de `msb list --format json`, de `systemctl show` no Arch e os nomes reais dos processos de VMM são hipóteses; se não casarem, o passo dá `NOT_VERIFIED` (ou só `unclassified_lines`), nunca `PASS`.
-- `git` pode recusar por `safe.directory`/dono: h4 vira `NOT_VERIFIED`.
+- Executado só contra stand-ins nesta VM (Debian, sem `msb`, sem sessão systemd do usuário, como root em modo de teste). São hipóteses [H]: o formato de `msb list` (tabela com cabeçalho `NAME`, uma linha por VM; uma mensagem como "nenhuma VM" contaria como uma linha `other`), o formato de `systemctl show` no Arch e os nomes dos processos de VMM. Se não casarem, o passo dá `NOT_VERIFIED` ou conta em `other`, sem mostrar conteúdo.
+- Uma linha de VM cujo nome é exatamente uma palavra do vocabulário (por exemplo `running`) conta como esse estado; com duas palavras na linha, conta como `other_or_ambiguous`.
+- O `git` pode recusar por `safe.directory`/dono: h4 vira `NOT_VERIFIED` se houver `.git` acima de `HOME`. O `git` lê a configuração do repositório de `HOME`, se houver; que `rev-parse --is-inside-work-tree` não executa nada configurado é [I].
+- O coletor herda o ambiente do operador (`PATH`, funções exportadas do bash); uma ferramenta trocada entre a conferência de localização e a execução não é detectada [I].
 - Resultado real: HUM-01 (H).
+
+## Decisões de projeto
+
+- **Passos 5 e 6 reimplementados no coletor** (opção a do brief original), não extraídos de outra branch: a extração exigiria checkout e código executando no host.
+- **Rodada 3:** saíram os passos 2 e 3, a opção que os ligava e a do hash do manifesto, o argumento do repositório, a busca de Bun, `systemd-cgls`, `find`, `sed`, `timeout` e o diretório `.work`; com eles saíram os achados N1, N2, N6, N7 e os achados 5 e 7 da rodada 1. O antigo passo h5 virou parte das contagens do passo 5.

@@ -1,27 +1,50 @@
-# OPS-01 — handoff (rodada 2, após a revisão de segurança)
+# OPS-01 — handoff (rodada 3: coletor mínimo)
 
-**Estado:** pronto para nova revisão. Branch `task/OPS-01-hum01`. Coletor fixado no commit `e10fa16`; SHA-256 `e4eb6bce46fba74f6ddfda8cf1570c40070ee9b6a84deaf8e9f0d615bc4421b4`.
+**Estado:** pronto para revisão (delta, Opus/high). Branch `task/OPS-01-hum01`. Coletor fixado em `88524f9`; SHA-256 `64c221fd2c76244d633fa8a9454763771ace7f4066de9a3f9bcac312393dd8b7`; 512 → 479 linhas (32,5 → 24,5 kB).
 
-## O que há
-- `scripts/hum-01-collect.sh`, `docs/arch/hum-01.md`, `tests/hum-01-collect.test.ts` (35 testes). Passos 1 a 8 mais h1, h3, h4, h5 (ADR-0011).
+## O que foi feito
+- `scripts/hum-01-collect.sh` reescrito: não executa nada de árvore Git (ferramenta localizada por `command -v` + `realpath`; sob `.git` não é usada); executor único `x`; saída só contagens, vocabulário fechado e caminhos validados; saída bruta só em variáveis `R_*`, nunca gravadas.
+- `tests/hum-01-collect.test.ts` reescrito: verificador estático novo (tokenizador com `case … ;;`, funções, `$((…))`; `x` fixado; listas fechadas de argumentos; variáveis declaradas; rastreio de variável com caminho de credencial; regra de `R_*`); mutações; vazamentos; guardas; modo de teste; `dash` e `bash` como `sh`.
+- `docs/arch/hum-01.md` reescrito: procedimento, o que sai, lista fechada, alcance do verificador, "Fora deste coletor", perda de cobertura.
 
-## Correções da revisão (OPS-01-review-1.md) e teste que cobre
-1. Saída só por extração positiva (decisão 1): filtros por fonte, `unclassified_lines=N` — teste "steps observed, nothing planted leaves" (20 valores plantados: `curl -u`, heredoc, comentário, JSON, `--env NOME valor`, `echo | msb`, aspas, `$'…'`, 32 hex, base64 com `/`, `msb list` compacto com `env`, `ExecStart --token`, `cockpit.env` multilinha) e "no whole-line masking helper is left".
-2. Launcher link simbólico não é lido — mesmo teste (`skipped_symlink=`, sentinela do `auth.json` ausente).
-3. `msb list` compacto: só pares `name`/`status`/`state` — mesmo teste e "compact JSON, plain text, and a VM called running-old".
-4. `find` que falha vira `NOT_VERIFIED` (conferência do repositório e passo 6) — testes "a write inside the repo is a FAIL; a find that fails…" e "a failing find never becomes OBSERVED (step 6)".
-5. `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0`, cache e tmp do bun em `<out>/.work` — o repositório fica intacto em "with both, the tools run directly with bun…" [o zero arquivo em `$HOME` é do revisor, [M]; aqui só o ambiente é conferido pela leitura do código].
-6. Teste estrutural de toda palavra de comando, argumentos da lista fechada e redirecionamentos, com as 11 mutações do revisor mais 6 — testes "mutation is rejected: …" e "the structural checker finds nothing".
-7. `--print`/`--help`/documento listam o que as ferramentas fazem por baixo; passos 2 e 3 exigem `--execute-installation-checkout-code` e `--manifest-sha256` com `sha256sum --check --strict --quiet docs/artifact.sha256` e hash do manifesto antes de executar; nenhum binário de dentro do repositório fora da opção — testes "steps 2 and 3: execute checkout code only with…" (4) e "--print and --help".
-8. Argumentos do `ExecStart` fora; valor multilinha só vira nome; chave indentada achada; `running-old` parada não abre o passo 8 (exige `status=`/`state=` igual a `running`/`started`); caminhos reais comparados (link, `..`); uid 0 recusado; `.work` no manifesto; ganchos só com `HUM01_TEST=1` e "MODO DE TESTE" — testes "guards", "an indented COCKPIT_DATA_DIR…", "the manifest covers .work too".
+## Decisões 1-9 e o teste que prova (`tests/hum-01-collect.test.ts`)
+1. Nada do repositório: "decision 1: a tool inside a Git tree is never executed" e "a realpath that is a link…"; `bun` só como nome em h3 ("bun appears…"). Passos 2/3, opção, hash, `--repo` saíram (`--repo` dá 64 em "guards").
+2. Launchers: só `stat` + 15 contagens: teste principal (linha exata; nada plantado sai) e link físico (`not_read=hard_link`, só `stat` no log de chamadas).
+3. `msb list` sem nomes: contagem por estado; JSON compacto/aninhado não contado ("msb list as compact or nested JSON…"). Passo 8: `ps -eo rss=,comm=` com vocabulário de VMM (teste principal).
+4. `cockpit.env`: "cockpit.env: quoted, spaced or multi-line…" (5 casos) e "…symbolic or hard link is not read".
+5. `ExecStart` só `path=`: `step1-unit.txt` exato no teste principal (`PLANT-EXEC` ausente).
+6. Lista fechada: "the static check finds nothing", "no sed, awk, sort, find…". Fora da lista do brief só embutidos: `cd` (`cd -P` resolve o diretório do `realpath` sem executar nada; `cd` na saída para o manifesto relativo), `set -f/+f`, `umask`, `continue/break`. Sem `timeout`.
+7. Verificador: 11 + 10 testes "round N mutation is rejected" (cada um reprova pelo motivo certo, conferido com `DEBUG_MUT=1`), "the 21 mutations… are all there", "more mutations" (+16). Alcance descrito com honestidade no documento.
+8. Modo de teste: `mode=TEST` na 1ª linha de cada arquivo, inclusive `status.tsv`; exit 3 numa execução limpa (teste principal, nas duas shells).
+9. `--print` (nada executa; globs de credencial não expandidos), uid 0, saída fora de Git com caminho resolvido, `..`, manifesto que confere com `sha256sum --check`, código 2 nesta VM: "--print…", "guards", "criterion 5" (3 testes).
 
-## Resultados
-- `sh -n`: ok. Teste do coletor: 35 pass / 0 fail. Typecheck: ok. Suíte completa sob `flock`: ver resposta ao coordenador.
+## Comandos executados e resultado
+- `sh -n scripts/hum-01-collect.sh` → 0; `bash --posix -n` → 0 (dentro do teste).
+- `bun --no-env-file test tests/hum-01-collect.test.ts` → 43 pass, 0 fail.
+- `bun --no-env-file run typecheck` → exit 0.
+- Suíte completa (uma vez, sob `flock`): resultado na seção seguinte.
+
+## Suíte completa
+_preenchida após a execução._
+
+## O que a auditoria deixa de responder
+Saúde pelo `doctor` e aceite real da F1 (ato separado do operador); nomes de variável, de flag, origens de volume e nomes de arquivo dos launchers (H5 parcial: só contagens de `.local/share`, `.local/state`, `.config`); nomes de VM e de subcomando do `msb`; contagens se `msb list` for JSON; caminho das credenciais em `~/sandboxes/agent`; nomes das outras chaves do `cockpit.env`; unidades do `systemd-cgls`; pid e tempo de vida dos VMM.
 
 ## Não verificado
-- Nada em Arch real; formato real de `msb list`, de `systemctl show` e nomes de VMM são hipóteses [H]. As ferramentas dos passos 2/3 só foram exercitadas com `bun` de mentira. Que o cache do transpilador não escreve em `$HOME` é medição do revisor, não repetida aqui.
-- `git` com `safe.directory`; GETs contra serviço vivo; token maior que o corte.
+- Arch, `msb` e `systemd` reais; formato real de `msb list` e de `systemctl show` e nomes de VMM são [H].
+- Execução como usuário não root no modo normal (só a recusa de uid 0).
+- Que `git rev-parse --is-inside-work-tree` não execute nada configurado no repositório de `HOME` [I]; troca de ferramenta entre a localização e a execução [I].
 
-## Limites conhecidos
-- O manifesto não cobre `tools/runtime` (binário do bun); o coletor prefere o `bun` do PATH.
-- Nomes de variável e de flag aparecem na saída (por desenho).
+## Bloqueios
+Nenhum.
+
+## Próxima ação
+Revisão delta (Opus/high) do coletor `88524f9`, com as sondas das rodadas 1 e 2.
+
+## Dúvidas
+Sem `timeout` (não está na lista do brief): um `msb` travado trava o coletor; documentado. O coordenador pode querer reavaliar.
+
+## Medidas
+- `MemAvailable` no início: 2886 MiB · no fim: _ MiB_.
+- Tokens medidos: não medido.
+- Duração aproximada: _ min_.
