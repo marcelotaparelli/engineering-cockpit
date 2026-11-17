@@ -77,16 +77,30 @@ export class BackupError extends SafeError {
   partial_left: string | null = null;
   staging_left: string | null = null;
   pre_restore: string | null = null;
+  /** "partial": the first rename of a restore happened and the second did not; `note` says what state that leaves. */
+  applied: "partial" | null = null;
+  note: string | null = null;
   constructor(code: string, detail?: string) { super(code); if (detail !== undefined) this.detail = detail; }
 }
 function refuse(code: string, detail?: string): BackupError { return new BackupError(code, detail); }
 
-interface Context { partial: string | null; staging: string | null; preRestore: string | null }
+/** Fixed notes of a restore that failed BETWEEN its two renames (the current directory was already moved aside). */
+export const PARTIAL_NOTE_MISSING = "the current runtime directory was moved to pre_restore and runtime-<mode> does not exist now; nothing was lost; the next step is in the runbook table of interrupted restores, row moved_aside";
+export const PARTIAL_NOTE_APPEARED = "the current runtime directory was moved to pre_restore; runtime-<mode> exists now but was created by another process, not by this restore; the staging is kept; nothing was lost; the next step is in the runbook table of interrupted restores, row runtime_dir_appeared";
+
+interface Context { partial: string | null; staging: string | null; preRestore: string | null; runtimeDir: string | null }
+const newContext = (): Context => ({ partial: null, staging: null, preRestore: null, runtimeDir: null });
 function asRefusal(error: unknown, ctx: Context): BackupError {
   const out = error instanceof BackupError ? error : new BackupError(safeCode(error));
   out.partial_left = ctx.partial;
   out.staging_left = ctx.staging;
   out.pre_restore = ctx.preRestore;
+  if (ctx.preRestore !== null && ctx.runtimeDir !== null) { // a rename already happened: a failure must never read as "nothing changed"
+    let exists = false;
+    try { exists = lstatOrNull(ctx.runtimeDir) !== null; } catch { exists = false; }
+    out.applied = "partial";
+    out.note = exists ? PARTIAL_NOTE_APPEARED : PARTIAL_NOTE_MISSING;
+  }
   return out;
 }
 
@@ -290,7 +304,7 @@ function describe(manifest: Manifest): VerifyReport["files"] {
 }
 
 export function verifyBackup(dir: string, _deps: BackupDeps = {}): VerifyReport {
-  const ctx: Context = { partial: null, staging: null, preRestore: null };
+  const ctx: Context = newContext();
   try {
     const path = cleanPath(dir);
     const manifest = verifyDirectory(path, false);
@@ -310,7 +324,7 @@ function checkRuntimeDirectory(info: Stats): void {
 }
 
 export function backup(o: { dataDir: string; mode: Mode; dest: string }, deps: BackupDeps = {}): BackupReport {
-  const ctx: Context = { partial: null, staging: null, preRestore: null };
+  const ctx: Context = newContext();
   const fences: number[] = [];
   try { return runBackup(o, deps, ctx, fences); }
   catch (error) { throw asRefusal(error, ctx); }
@@ -443,7 +457,7 @@ function readKey(path: string, owner: number | undefined): Buffer {
 // restore
 
 export function restore(o: { from: string; dataDir: string; mode: Mode }, deps: BackupDeps = {}): RestoreReport {
-  const ctx: Context = { partial: null, staging: null, preRestore: null };
+  const ctx: Context = newContext();
   const fences: number[] = [];
   try { return runRestore(o, deps, ctx, fences); }
   catch (error) { throw asRefusal(error, ctx); }
@@ -522,6 +536,7 @@ function runRestore(o: { from: string; dataDir: string; mode: Mode }, deps: Back
     if (current) {
       renameSync(runtimeDir, preRestore);
       ctx.preRestore = preRestore;
+      ctx.runtimeDir = runtimeDir;
       hook("restore:moved_aside");
       if (lstatOrNull(runtimeDir)) throw refuse("runtime_dir_appeared"); // someone made it in the gap: the staging and .pre-restore stay
     }

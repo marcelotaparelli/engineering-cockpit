@@ -283,6 +283,29 @@ describe("CLI and the round trip (ADR-0010 s9)", () => {
     expect(main(["verify", "--from", join(root, "nothing")]).code).toBe(1);
   });
 
+  test("R3-1: through main(), a restore that fails between its two renames is a failure event that says the directory was already moved (applied: partial, note, pre_restore, staging_left), exit 1", async () => {
+    const { main } = await import("../scripts/backup.ts");
+    const { PARTIAL_NOTE_MISSING } = await import("../src/backup.ts");
+    const from = (await runCli(["backup", "--data-dir", source.dataDir, "--mode", "host", "--dest", dest])).json!.path as string;
+    const target = buildData(join(root, "target"));
+    const before = snapshotDir(target.runtimeDir);
+    const failing = main(["restore", "--from", from, "--data-dir", target.dataDir, "--mode", "host"], { hook: step => { if (step === "restore:moved_aside") throw new Error("injected"); } });
+    const line = JSON.parse(failing.line) as Record<string, unknown>;
+    expect(failing.code).toBe(1);
+    expect([line.event, line.code, line.applied, line.note]).toEqual(["restore.refused", "internal_error", "partial", PARTIAL_NOTE_MISSING]);
+    expect(snapshotDir(line.pre_restore as string)).toEqual(before); // nothing was lost
+    expect(existsSync(line.staging_left as string)).toBe(true);
+    expect(existsSync(target.runtimeDir)).toBe(false);
+    // control: a failure before the first rename carries neither field; a failed backup reports only its partial
+    const other = buildData(join(root, "other"));
+    const early = JSON.parse(main(["restore", "--from", from, "--data-dir", other.dataDir, "--mode", "host"], { hook: step => { if (step === "restore:staged") throw new Error("injected"); } }).line) as Record<string, unknown>;
+    expect(Object.keys(early)).not.toContain("applied");
+    expect(Object.keys(early)).not.toContain("note");
+    const failedBackup = main(["backup", "--data-dir", source.dataDir, "--mode", "host", "--dest", dest], { now: () => new Date(Date.now() + 7_200_000), hook: step => { if (step === "backup:partial_created") throw new Error("injected"); } });
+    const backupLine = JSON.parse(failedBackup.line) as Record<string, unknown>;
+    expect([failedBackup.code, backupLine.event, typeof backupLine.partial_left, Object.keys(backupLine).includes("applied")]).toEqual([1, "backup.refused", "string", false]);
+  });
+
   test("ponto 4 — escopo da restauração: every table identical row by row, digest.key byte for byte, and the restored state behaves as the start rules say", async () => {
     const full = buildData(join(root, "scope"), { pendingApproval: true });
     const runtimeTables = ["approvals", "child_processes", "journal", "run_metrics", "run_progress", "runs", "sessions", "transcript_items"];

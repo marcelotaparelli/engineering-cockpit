@@ -249,7 +249,7 @@ export function codeOf(fn: () => unknown): string {
   return "no_error";
 }
 /** The error a call throws (fails the test if it does not). */
-export function thrown(fn: () => unknown): Error & { code?: string; partial_left?: string | null; staging_left?: string | null; pre_restore?: string | null; detail?: string | null } {
+export function thrown(fn: () => unknown): Error & { code?: string; partial_left?: string | null; staging_left?: string | null; pre_restore?: string | null; detail?: string | null; applied?: string | null; note?: string | null } {
   try { fn(); } catch (error) { if (error instanceof Error) return error; throw error; }
   throw new Error("expected the call to throw");
 }

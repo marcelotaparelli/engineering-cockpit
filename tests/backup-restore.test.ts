@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { backup, restore } from "../src/backup.ts";
+import { backup, PARTIAL_NOTE_APPEARED, PARTIAL_NOTE_MISSING, restore } from "../src/backup.ts";
 import { GrantStore } from "../src/grant-store.ts";
 import { RuntimeStore } from "../src/runtime-store.ts";
 import {
@@ -203,6 +203,7 @@ describe("restore (ADR-0010 s9)", () => {
       const before = snapshotDir(own.runtimeDir);
       const error = thrown(() => restore({ from, dataDir: own.dataDir, mode: "host" }, { hook: (step: string) => { if (step === "restore:moved_aside") make(own.runtimeDir); } }));
       expect([label, error.code]).toEqual([label, "runtime_dir_appeared"]);
+      expect([label, error.applied, error.note]).toEqual([label, "partial", PARTIAL_NOTE_APPEARED]);
       intact(own.runtimeDir, label);
       expect(snapshotDir(error.pre_restore!)).toEqual(before);
       expect(readdirSync(error.staging_left!).sort()).toEqual(["digest.key", "grants.sqlite", "runtime.sqlite"]);
@@ -243,11 +244,26 @@ describe("restore (ADR-0010 s9)", () => {
     const error = thrown(() => go({ ...at("2026-11-17T10:00:00Z"), hook: (step: string) => { if (step === "restore:moved_aside") throw new Error("injected"); } }));
     expect(error.code).toBe("internal_error");
     expect(existsSync(target.runtimeDir)).toBe(false);
+    expect([error.applied, error.note]).toEqual(["partial", PARTIAL_NOTE_MISSING]); // R3-1: the failure says something already changed
     expect(error.pre_restore).toBe(join(target.dataDir, "runtime-host.pre-restore-20261117T100000Z"));
     expect(snapshotDir(error.pre_restore!)).toEqual(targetBefore);
     const { "manifest.json": _manifest, ...backupFiles } = snapshotDir(from);
     expect(snapshotDir(error.staging_left!)).toEqual(backupFiles);
     expect(codeOf(() => go())).toBe("restore_leftover");
+  });
+
+  test("R3-1: no failure after a rename omits that something changed; a failure before the first rename says applied nothing", () => {
+    // before any rename: no `applied`, no `note`
+    for (const step of ["restore:staged"]) {
+      const before = thrown(() => go({ hook: (name: string) => { if (name === step) throw new Error("injected"); } }));
+      expect([step, before.applied, before.note]).toEqual([step, null, null]);
+    }
+    // a failure in the interval between the two renames, whatever its kind (here: the second rename's destination is a file)
+    const own = buildData(join(root, "interval"));
+    const error = thrown(() => restore({ from, dataDir: own.dataDir, mode: "host" }, { hook: (name: string) => { if (name === "restore:moved_aside") writeFileSync(own.runtimeDir, "x"); } }));
+    expect([error.code, error.applied, error.note]).toEqual(["runtime_dir_appeared", "partial", PARTIAL_NOTE_APPEARED]);
+    expect(error.pre_restore).not.toBeNull();
+    expect(error.staging_left).not.toBeNull();
   });
 
   test("caso 32: a .pre-restore-<stamp> that already exists (fixed clock) -> pre_restore_exists, nothing moved", () => {

@@ -58,6 +58,8 @@ export function main(argv: string[], deps: BackupDeps = {}): { code: number; lin
       if (error.partial_left !== null) extra.partial_left = error.partial_left;
       if (error.staging_left !== null) extra.staging_left = error.staging_left;
       if (error.pre_restore !== null) extra.pre_restore = error.pre_restore;
+      if (error.applied !== null) extra.applied = error.applied;
+      if (error.note !== null) extra.note = error.note;
     }
     return out(code === "usage_invalid" ? 2 : 1, { event: `${command}.refused`, code, ...extra });
   }
