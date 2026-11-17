@@ -49,7 +49,9 @@ const js = async <T = unknown>(expression: string): Promise<T> => {
   if (r.exceptionDetails) throw new Error(r.exceptionDetails.text + " " + expression);
   return r.result.value as T;
 };
-const until = async (expression: string, timeout = 6000) => { const end = Date.now() + timeout; while (Date.now() < end) { if (await js<boolean>(expression)) return true; await Bun.sleep(50); } return false; };
+// While the page is still loading the expression may throw (the element does not exist yet): that is "not yet", not a failure
+// of the check. A condition that never becomes true still returns false at the deadline and fails its check as before.
+const until = async (expression: string, timeout = 6000) => { const end = Date.now() + timeout; while (Date.now() < end) { try { if (await js<boolean>(expression)) return true; } catch { /* not loaded yet */ } await Bun.sleep(50); } return false; };
 const viewport = (width: number, height: number) => cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
 const shot = async (name: string) => { await Bun.sleep(120); const r = await cdp("Page.captureScreenshot", { format: "png" }); await Bun.write(join(out, name), Buffer.from(r.data, "base64")); };
 const send = (prompt: string) => js(`document.getElementById('prompt').value = ${JSON.stringify(prompt)}; document.getElementById('composer').requestSubmit(); true`);

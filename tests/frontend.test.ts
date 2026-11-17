@@ -751,8 +751,10 @@ const withSession = async (reply: typeof sessionReply, body: () => Promise<void>
   const previous = sessionReply; sessionReply = reply;
   try { await body(); } finally { sessionReply = previous; }
 };
-const sessionIn = (idleMs: number, absoluteMs = 12 * 3_600_000) => () => ({ status: 200, body: { csrf: "csrf-synthetic", expires_at: new Date(Date.now() + idleMs).toISOString(),
-  absolute_expires_at: new Date(Date.now() + absoluteMs).toISOString(), idle_timeout_seconds: 1800 } });
+// One instant for both deadlines: two Date.now() calls could straddle a millisecond, making absolute > idle by 1 ms when both
+// limits are meant to be equal, and the badge would then say "sem atividade" instead of "limite de 12 h".
+const sessionIn = (idleMs: number, absoluteMs = 12 * 3_600_000) => () => { const now = Date.now(); return { status: 200, body: { csrf: "csrf-synthetic", expires_at: new Date(now + idleMs).toISOString(),
+  absolute_expires_at: new Date(now + absoluteMs).toISOString(), idle_timeout_seconds: 1800 } }; };
 
 test("F1: only real input sends the activity signal (throttled); stream events, refreshes and polling never do", async () => {
   let sessions: Call[] = [];
