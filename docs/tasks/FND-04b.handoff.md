@@ -17,9 +17,9 @@ Total sob carga: 12 execuções, 1 falha (8%), em espera diferente da do login (
 Não reproduzido sob carga de CPU (a falha de FND-04, espera do login em 6 s, não apareceu em 12 execuções; a única falha foi uma espera de 2000 ms, não repetida em 10 execuções seguintes). Não inventei outra causa. [H] a falha isolada de 2000 ms pode ser a mesma família (carga de agentes vizinhos), não comprovado.
 
 ## Verificações
-- `git merge-tree --write-tree HEAD` contra `feat/auth-profiles-p0` e `feat/autopilot-1`: ambos rc=0 (sem conflito; sem alteração minha no arquivo).
+- `git merge-tree --write-tree HEAD` contra `feat/auth-profiles-p0` e `feat/autopilot-1`: rc=1 em ambos, único conflito em `docs/artifact.sha256` (preexistente, do Integrador); `scripts/brand-visual-check.ts` sem conflito (não alterado).
 - Laços de carga vivos ao fim: 0 (`loops_alive=0` após cada execução).
-- Zumbis (`ps -eo stat | grep -c '^Z'`): início 1315; fim ver resposta final.
+- Zumbis (`ps -eo stat | grep -c '^Z'`): início 1315; fim 1415 (+100 em 12 execuções com Chromium).
 - MemAvailable início ~2896 MiB.
 
 ## Não verificado
